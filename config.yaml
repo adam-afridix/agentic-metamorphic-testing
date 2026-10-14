@@ -1,0 +1,22 @@
+paths:
+  dataset_root: VisDrone2019-DET-test-dev
+  yolo_weights: yolov8n.pt
+  visdrone_knowledge: data/knowledge/visdrone_knowledge.json
+  mr_knowledge_base: data/knowledge/mr_knowledge_base.json
+
+detector:
+  imgsz: 640
+  conf: 0.25
+  iou: 0.7
+  device: auto        # auto = cuda if available, else cpu
+  # yolov8n.pt is COCO-trained. COCO class id -> VisDrone class id.
+  # VisDrone classes with no COCO equivalent (van, tricycle, awning-tricycle) are never emitted.
+  coco_to_visdrone:
+    0: 1      # person -> pedestrian
+    1: 3      # bicycle
+    2: 4      # car
+    3: 10     # motorcycle -> motor
+    5: 9      # bus
+    7: 6      # truck
+
+seed: 42

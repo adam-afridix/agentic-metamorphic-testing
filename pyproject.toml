@@ -1,0 +1,12 @@
+[project]
+name = "amt"
+version = "0.1.0"
+description = "Agentic Metamorphic Testing for computer vision: MR generation, clustering and contextual-bandit selection"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = [
+    "slow: needs the YOLOv8n weights and the VisDrone folder",
+]

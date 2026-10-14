@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Data and model weights (large, downloaded separately - see README)
+VisDrone2019-DET-test-dev/
+*.pt
+*.pth
+*.onnx
+
+# Reference papers
+*.pdf
+
+# Run outputs
+runs/
+outputs/
+.vscode/
+.idea/
