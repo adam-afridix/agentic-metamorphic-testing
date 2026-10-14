@@ -29,6 +29,15 @@ PARAM_BOUNDS = {
     ("gaussian_blur", "kernel"): (1, 15),
 }
 
+# Parameter values at which the transform changes nothing, so the MR would test nothing.
+IDENTITY_VALUES = {
+    ("rotate", "angle"): 0,
+    ("shear", "degrees"): 0,
+    ("scale_and_pad", "scale"): 1.0,
+    ("brightness", "factor"): 1.0,
+    ("gaussian_blur", "kernel"): 1,
+}
+
 _SNAKE = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
 
 
@@ -127,6 +136,12 @@ def _check_executable(mr: MetamorphicRelation) -> list[str]:
         out = [v for v in values if not isinstance(v, (int, float)) or not lo <= v <= hi]
         if out:
             errs.append(f"{key} values {out} are outside the semantics-preserving range [{lo}, {hi}]")
+    for (ttype, key), identity in IDENTITY_VALUES.items():
+        if ttype != t.type:
+            continue
+        values = ([t.params[key]] if key in t.params else []) + list((t.param_space or {}).get(key, []))
+        if identity in values:
+            errs.append(f"{key}={identity} leaves the image unchanged, so the MR tests nothing; remove it")
     if errs:
         return errs  # no point executing with broken parameters
     image = _synthetic_image()

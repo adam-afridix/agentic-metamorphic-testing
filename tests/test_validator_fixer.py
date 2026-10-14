@@ -54,6 +54,17 @@ def test_values_outside_semantic_range_rejected():
     assert "semantics-preserving range" in errors(mutate("MR-PRE-005", f))
 
 
+@pytest.mark.parametrize(
+    "mr_id,key,values",
+    [("MR-PRE-005", "angle", [0, 10]), ("MR-PRE-007", "scale", [0.9, 1.0]), ("MR-PRE-006", "factor", [1.0, 1.2])],
+)
+def test_identity_parameter_values_rejected(mr_id, key, values):
+    def f(d):
+        d["transform"]["param_space"][key] = values
+        d["transform"]["params"][key] = values[1]
+    assert "tests nothing" in errors(mutate(mr_id, f))
+
+
 def test_unexecutable_transform_detected():
     def f(d):
         d["transform"]["params"]["kernel"] = 4
