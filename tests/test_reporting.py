@@ -254,3 +254,16 @@ def test_every_event_id_in_the_navigation_exists_in_the_page(tmp_path):
     for target in re.findall(r'href="#(e\d+)"', page):
         assert f'id="{target}"' in page
     assert "✕ 1" in page  # the phase with an error is flagged in the navigation
+
+
+def test_long_bar_labels_are_shortened_but_keep_the_full_text_in_the_tooltip():
+    long = "MR-PRE-007 altitude_scale_invariance_with_a_very_long_descriptive_name (n=12)"
+    out = render_chart(BarChart("Bars", [long], [0.5]), "b")
+    assert "…" in out.split("bar-label")[1].split("</text>")[0] and f"<title>{long}: 0.50</title>" in out
+
+
+def test_line_chart_end_labels_show_only_the_value_so_they_cannot_be_clipped():
+    chart = LineChart("t", [Series("Hybrid (LinUCB + Qwen + RAG)", [0, 1], [0, 9.5], 2), Series("Random baseline", [0, 1], [0, 3.0], 1)])
+    out = render_chart(chart, "c")
+    labels = [seg.split("</text>")[0].split(">")[-1] for seg in out.split('class="end-label"')[1:]]
+    assert labels == ["9.50", "3.00"] and "Hybrid (LinUCB + Qwen + RAG)" in out  # names live in the legend

@@ -13,7 +13,7 @@ import math
 from .events import BarChart, HeatTable, LineChart
 
 W, H = 720, 300
-ML, MR, MT, MB = 56, 96, 14, 40  # margins: left, right, top, bottom
+ML, MR, MT, MB = 56, 64, 14, 40  # margins: left, right, top, bottom
 MAX_POINTS = 240
 
 
@@ -82,9 +82,9 @@ def line_chart(chart: LineChart, chart_id: str) -> str:
     for s, xs, ys in series:
         ex, ey = px(xs[-1]), py(ys[-1])
         parts.append(f'<circle class="dot s{s.slot + 1}" cx="{ex:.1f}" cy="{ey:.1f}" r="4.5"/>')
-        if all(abs(ey - p) >= 15 for p in placed):  # direct label only when it will not collide; the legend always carries identity
+        if all(abs(ey - p) >= 15 for p in placed):  # end value only when it will not collide; the legend carries the names
             placed.append(ey)
-            parts.append(f'<text class="end-label" x="{ex + 9:.1f}" y="{ey + 4:.1f}">{_esc(s.name)} {_fmt(ys[-1], chart.decimals)}</text>')
+            parts.append(f'<text class="end-label" x="{ex + 9:.1f}" y="{ey + 4:.1f}">{_fmt(ys[-1], chart.decimals)}</text>')
     parts.append(f'<line class="xhair" x1="0" x2="0" y1="{MT}" y2="{H - MB}" visibility="hidden"/>')
     parts.append(f'<rect class="hit" x="{ML}" y="{MT}" width="{W - ML - MR}" height="{H - MT - MB}" fill="transparent"/>')
     parts.append("</svg>")
@@ -117,11 +117,15 @@ def line_chart(chart: LineChart, chart_id: str) -> str:
     )
 
 
+def _shorten(text: str, limit: int = 46) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def bar_chart(chart: BarChart, chart_id: str) -> str:
     if not chart.labels:
         return f'<div class="chart empty"><h4>{_esc(chart.title)}</h4><p>No data.</p></div>'
     top = chart.max_value or max(max(chart.values), 1e-9)
-    row_h, bar_h, label_w, right = 32, 20, 190, 70
+    row_h, bar_h, label_w, right = 32, 20, 330, 60
     height = row_h * len(chart.labels) + 10
     parts = [f'<svg class="svg-chart bars" viewBox="0 0 {W} {height}" role="img" aria-label="{_esc(chart.title)}">']
     span = W - label_w - right
@@ -133,7 +137,7 @@ def bar_chart(chart: BarChart, chart_id: str) -> str:
         # 4px rounded data end, square at the baseline
         parts.append(
             f'<g class="bar-row" tabindex="0"><title>{_esc(label)}: {_fmt(v, chart.decimals)}</title>'
-            f'<text class="bar-label" x="{label_w - 10}" y="{y + bar_h / 2 + 4:.1f}" text-anchor="end">{_esc(label)}</text>'
+            f'<text class="bar-label" x="{label_w - 10}" y="{y + bar_h / 2 + 4:.1f}" text-anchor="end">{_esc(_shorten(label))}</text>'
             f'<path class="bar s1" d="M{label_w},{y} H{label_w + w - r:.1f} Q{label_w + w:.1f},{y} {label_w + w:.1f},{y + r:.1f} V{y + bar_h - r:.1f} '
             f'Q{label_w + w:.1f},{y + bar_h} {label_w + w - r:.1f},{y + bar_h} H{label_w} Z"/>'
             f'<text class="bar-value" x="{label_w + w + 8:.1f}" y="{y + bar_h / 2 + 4:.1f}">{_fmt(v, chart.decimals)}</text></g>'
