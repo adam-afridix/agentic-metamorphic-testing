@@ -3,6 +3,7 @@ paths:
   yolo_weights: yolov8n.pt
   visdrone_knowledge: data/knowledge/visdrone_knowledge.json
   mr_knowledge_base: data/knowledge/mr_knowledge_base.json
+  rag_index: outputs/rag_index
 
 detector:
   imgsz: 640
@@ -27,5 +28,9 @@ llm:
   num_ctx: 8192
   num_predict: 2048
   max_retries: 2
+
+rag:
+  embedding_model: sentence-transformers/all-MiniLM-L6-v2
+  top_k: 4
 
 seed: 42
