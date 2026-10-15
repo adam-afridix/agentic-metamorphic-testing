@@ -1,0 +1,48 @@
+{
+  "dataset": "VisDrone2019-DET",
+  "domain": "UAV-based traffic monitoring and surveillance",
+  "classes": {
+    "1": "pedestrian",
+    "2": "people",
+    "3": "bicycle",
+    "4": "car",
+    "5": "van",
+    "6": "truck",
+    "7": "tricycle",
+    "8": "awning-tricycle",
+    "9": "bus",
+    "10": "motor"
+  },
+  "class_groups": {
+    "large_vehicles": [5, 6, 9],
+    "small_vehicles": [3, 4, 10],
+    "vulnerable_road_users": [1, 2, 3, 10],
+    "three_wheelers": [7, 8]
+  },
+  "annotation_format": "x,y,w,h,score,category,truncation,occlusion; category 0 = ignored region, 11 = others; score 0 = ignored in evaluation",
+  "scene_facts": [
+    "Images are captured from drones, so there is no fixed up direction: scenes are viewed from above or at oblique angles.",
+    "Flight altitude and camera pitch vary, so the same object class appears at very different pixel sizes.",
+    "Many objects are small, often only a few tens of pixels wide, and small objects are the hardest for detectors.",
+    "Scenes range from sparse roads to very crowded intersections, so object density varies strongly between images.",
+    "Objects are frequently occluded (by trees, buildings, other vehicles) or truncated at the image border.",
+    "Images are taken in different lighting conditions, including daytime, dusk and night.",
+    "Drone motion can cause motion blur and slight camera rotation between frames.",
+    "Pedestrian and people classes look very similar from above and are often confused with each other.",
+    "Vehicles in parking lots appear in dense, regular, rotated layouts."
+  ],
+  "robustness_concerns": [
+    "scale change (altitude)",
+    "rotation and orientation (no canonical up direction)",
+    "illumination and brightness change",
+    "blur and sensor noise",
+    "objects near the image border",
+    "dense scenes with many small objects"
+  ],
+  "context_features_hint": [
+    "has_large_vehicles",
+    "object_size_distribution",
+    "border_object_density",
+    "mean_brightness"
+  ]
+}

@@ -1,0 +1,325 @@
+[
+  {
+    "mr_id": "MR-PRE-001",
+    "name": "gaussian_blur_invariance",
+    "source": "predefined",
+    "origin": "Spieker & Gotlieb 2020 (adaptive metamorphic testing), adapted for VisDrone",
+    "description": "Light Gaussian blur should not change what is detected.",
+    "transform": {
+      "type": "gaussian_blur",
+      "params": {
+        "kernel": 5
+      },
+      "param_space": {
+        "kernel": [
+          3,
+          5,
+          7,
+          9,
+          11
+        ]
+      },
+      "affects_boxes": false
+    },
+    "relation": {
+      "type": "invariant",
+      "box_mapping": "identity",
+      "compare": {
+        "match_iou_threshold": 0.5,
+        "class_must_match": true,
+        "min_f1_agreement": 0.85
+      },
+      "violation_if": "agreement below threshold"
+    },
+    "applicability": {
+      "image_conditions": [],
+      "target_classes": "all"
+    },
+    "visdrone_rationale": "Drone motion and focus errors cause blur in aerial footage.",
+    "tags": [
+      "photometric",
+      "blur"
+    ],
+    "status": "validated"
+  },
+  {
+    "mr_id": "MR-PRE-002",
+    "name": "grayscale_invariance",
+    "source": "predefined",
+    "origin": "Spieker & Gotlieb 2020 (adaptive metamorphic testing), adapted for VisDrone",
+    "description": "Removing colour should not change the detections.",
+    "transform": {
+      "type": "grayscale",
+      "params": {},
+      "param_space": null,
+      "affects_boxes": false
+    },
+    "relation": {
+      "type": "invariant",
+      "box_mapping": "identity",
+      "compare": {
+        "match_iou_threshold": 0.5,
+        "class_must_match": true,
+        "min_f1_agreement": 0.9
+      },
+      "violation_if": "agreement below threshold"
+    },
+    "applicability": {
+      "image_conditions": [],
+      "target_classes": "all"
+    },
+    "visdrone_rationale": "Detection of vehicles and people should rely on shape, not colour alone.",
+    "tags": [
+      "photometric",
+      "colour"
+    ],
+    "status": "validated"
+  },
+  {
+    "mr_id": "MR-PRE-003",
+    "name": "horizontal_flip_equivariance",
+    "source": "predefined",
+    "origin": "Spieker & Gotlieb 2020 (adaptive metamorphic testing), adapted for VisDrone",
+    "description": "Mirroring left-to-right should give mirrored detections.",
+    "transform": {
+      "type": "flip_horizontal",
+      "params": {},
+      "param_space": null,
+      "affects_boxes": true
+    },
+    "relation": {
+      "type": "equivariant",
+      "box_mapping": "mirror_x",
+      "compare": {
+        "match_iou_threshold": 0.5,
+        "class_must_match": true,
+        "min_f1_agreement": 0.9
+      },
+      "violation_if": "agreement below threshold"
+    },
+    "applicability": {
+      "image_conditions": [],
+      "target_classes": "all"
+    },
+    "visdrone_rationale": "Drone views have no canonical left/right, so detection should not depend on mirroring.",
+    "tags": [
+      "geometric",
+      "spatial",
+      "orientation"
+    ],
+    "status": "validated"
+  },
+  {
+    "mr_id": "MR-PRE-004",
+    "name": "vertical_flip_equivariance",
+    "source": "predefined",
+    "origin": "Spieker & Gotlieb 2020 (adaptive metamorphic testing), adapted for VisDrone",
+    "description": "Mirroring top-to-bottom should give mirrored detections.",
+    "transform": {
+      "type": "flip_vertical",
+      "params": {},
+      "param_space": null,
+      "affects_boxes": true
+    },
+    "relation": {
+      "type": "equivariant",
+      "box_mapping": "mirror_y",
+      "compare": {
+        "match_iou_threshold": 0.5,
+        "class_must_match": true,
+        "min_f1_agreement": 0.85
+      },
+      "violation_if": "agreement below threshold"
+    },
+    "applicability": {
+      "image_conditions": [],
+      "target_classes": "all"
+    },
+    "visdrone_rationale": "Top-down views have no canonical up direction, so orientation should matter little.",
+    "tags": [
+      "geometric",
+      "spatial",
+      "orientation"
+    ],
+    "status": "validated"
+  },
+  {
+    "mr_id": "MR-PRE-005",
+    "name": "small_rotation_equivariance",
+    "source": "predefined",
+    "origin": "Spieker & Gotlieb 2020 (adaptive metamorphic testing), adapted for VisDrone",
+    "description": "Rotating the image by a small angle should give correspondingly rotated detections.",
+    "transform": {
+      "type": "rotate",
+      "params": {
+        "angle": 10
+      },
+      "param_space": {
+        "angle": [
+          -30,
+          -20,
+          -10,
+          -5,
+          5,
+          10,
+          20,
+          30
+        ]
+      },
+      "affects_boxes": true
+    },
+    "relation": {
+      "type": "equivariant",
+      "box_mapping": "affine",
+      "compare": {
+        "match_iou_threshold": 0.5,
+        "class_must_match": true,
+        "min_f1_agreement": 0.75
+      },
+      "violation_if": "agreement below threshold"
+    },
+    "applicability": {
+      "image_conditions": [],
+      "target_classes": "all"
+    },
+    "visdrone_rationale": "Drone yaw and camera tilt rotate the scene; boxes are mapped by their rotated corners, so agreement is approximate.",
+    "tags": [
+      "geometric",
+      "rotation"
+    ],
+    "status": "validated"
+  },
+  {
+    "mr_id": "MR-PRE-006",
+    "name": "brightness_change_invariance",
+    "source": "predefined",
+    "origin": "Spieker & Gotlieb 2020 (adaptive metamorphic testing), adapted for VisDrone",
+    "description": "A moderate brightness change should not change the detections.",
+    "transform": {
+      "type": "brightness",
+      "params": {
+        "factor": 0.7
+      },
+      "param_space": {
+        "factor": [
+          0.5,
+          0.6,
+          0.7,
+          0.8,
+          1.2,
+          1.4,
+          1.6
+        ]
+      },
+      "affects_boxes": false
+    },
+    "relation": {
+      "type": "invariant",
+      "box_mapping": "identity",
+      "compare": {
+        "match_iou_threshold": 0.5,
+        "class_must_match": true,
+        "min_f1_agreement": 0.85
+      },
+      "violation_if": "agreement below threshold"
+    },
+    "applicability": {
+      "image_conditions": [],
+      "target_classes": "all"
+    },
+    "visdrone_rationale": "VisDrone includes day, dusk and night scenes with strong illumination changes.",
+    "tags": [
+      "photometric",
+      "illumination"
+    ],
+    "status": "validated"
+  },
+  {
+    "mr_id": "MR-PRE-007",
+    "name": "altitude_scale_invariance",
+    "source": "predefined",
+    "origin": "Spieker & Gotlieb 2020 (adaptive metamorphic testing), adapted for VisDrone",
+    "description": "Shrinking the image and padding it back (higher altitude) should keep most source detections.",
+    "transform": {
+      "type": "scale_and_pad",
+      "params": {
+        "scale": 0.8
+      },
+      "param_space": {
+        "scale": [
+          0.5,
+          0.6,
+          0.7,
+          0.8,
+          0.9
+        ]
+      },
+      "affects_boxes": true
+    },
+    "relation": {
+      "type": "subset_preserving",
+      "box_mapping": "scale_about_center",
+      "compare": {
+        "match_iou_threshold": 0.5,
+        "class_must_match": true,
+        "min_recall_of_source": 0.7
+      },
+      "violation_if": "agreement below threshold"
+    },
+    "applicability": {
+      "image_conditions": [],
+      "target_classes": "all"
+    },
+    "visdrone_rationale": "Flight altitude is the main scale variation; small objects may legitimately be lost, so only recall of source detections is required.",
+    "tags": [
+      "geometric",
+      "scale",
+      "altitude"
+    ],
+    "status": "validated"
+  },
+  {
+    "mr_id": "MR-PRE-008",
+    "name": "small_shear_equivariance",
+    "source": "predefined",
+    "origin": "Spieker & Gotlieb 2020 (adaptive metamorphic testing), adapted for VisDrone",
+    "description": "A small shear should give correspondingly sheared detections.",
+    "transform": {
+      "type": "shear",
+      "params": {
+        "degrees": 10
+      },
+      "param_space": {
+        "degrees": [
+          -20,
+          -10,
+          -5,
+          5,
+          10,
+          20
+        ]
+      },
+      "affects_boxes": true
+    },
+    "relation": {
+      "type": "equivariant",
+      "box_mapping": "affine",
+      "compare": {
+        "match_iou_threshold": 0.5,
+        "class_must_match": true,
+        "min_f1_agreement": 0.75
+      },
+      "violation_if": "agreement below threshold"
+    },
+    "applicability": {
+      "image_conditions": [],
+      "target_classes": "all"
+    },
+    "visdrone_rationale": "Oblique camera pitch introduces perspective-like skew; boxes are mapped by their sheared corners.",
+    "tags": [
+      "geometric",
+      "shear"
+    ],
+    "status": "validated"
+  }
+]
