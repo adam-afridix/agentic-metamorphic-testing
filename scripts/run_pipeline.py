@@ -55,7 +55,7 @@ def stage_setup(run, S, cfg, args):
               "the local language model (Qwen) and the graphics card. A missing ingredient stops the run here, with a clear message.")
 
     def retry_sleep(seconds):
-        run.warn("Qwen did not answer; retrying", f"The request to Ollama failed. Waiting {seconds} s before trying again.")
+        run.warn("Qwen did not answer; retrying", f"The request to Ollama failed (a connection problem, or the model got stuck repeating itself). Waiting {seconds} s, then trying again with a different random seed.")
         time.sleep(seconds)
 
     S.client = OllamaClient.from_config(cfg, sleep=retry_sleep, **({"model": args.model} if args.model else {}))

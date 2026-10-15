@@ -28,7 +28,7 @@ def _generate(args, run: RunSession, out: Path) -> int:
     run.phase("Setup", "Check that the local language model (Qwen, through Ollama) is reachable before asking it anything.")
 
     def retry_sleep(seconds):
-        run.warn("Qwen did not answer; retrying", f"The request to Ollama failed. Waiting {seconds} s before trying again.")
+        run.warn("Qwen did not answer; retrying", f"The request to Ollama failed (a connection problem, or the model got stuck repeating itself). Waiting {seconds} s, then trying again with a different random seed.")
         time.sleep(seconds)
 
     overrides = {"model": args.model} if args.model else {}
