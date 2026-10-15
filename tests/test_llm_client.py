@@ -97,3 +97,25 @@ def test_live_qwen_roundtrip():
     if not c.is_available():
         pytest.skip("Ollama or qwen3:4b not available")
     assert '"ok"' in c.chat([{"role": "user", "content": 'Reply with JSON {"ok": true}'}], json_mode=True)
+
+
+def test_server_error_retry_changes_the_seed_and_adds_a_repeat_penalty_without_touching_the_first_request():
+    s = FakeSession([FakeResponse(500, text='{"error":"prediction aborted, token repeat limit reached"}'), ok("fine")])
+    assert client(s).chat([{"role": "user", "content": "hi"}]) == "fine"
+    first, second = s.posts[0][1], s.posts[1][1]
+    assert first["options"]["seed"] == 42 and "repeat_penalty" not in first["options"]
+    assert second["options"]["seed"] == 43 and second["options"]["repeat_penalty"] == 1.1
+    assert second["messages"] == first["messages"]
+
+
+def test_connection_errors_are_retried_unchanged():
+    s = FakeSession([requests.ConnectionError("down"), ok("fine")])
+    client(s).chat([])
+    assert s.posts[0][1]["options"] == s.posts[1][1]["options"]
+
+
+def test_final_error_carries_ollamas_own_message():
+    s = FakeSession([FakeResponse(500, text='{"error":"prediction aborted, token repeat limit reached"}')] * 3)
+    with pytest.raises(LLMError, match="token repeat limit reached"):
+        client(s, max_retries=2).chat([])
+    assert [p[1]["options"]["seed"] for p in s.posts] == [42, 43, 44]

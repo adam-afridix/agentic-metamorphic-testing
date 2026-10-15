@@ -92,3 +92,33 @@ How a step works (`src/amt/bandit`, `src/amt/rag`, `src/amt/selection`):
 `selection/metrics.py` reports cumulative reward, cumulative regret, MR-selection frequency per context and convergence (average regret per step at or below `--tolerance` for every `--window`-step stretch from then on).
 
 **Simulated rewards are not evidence of real faults.** The simulator is an assumed model of which MR is informative in which context. A bandit that learns it shows the learning machinery works; it does not show that the MRs it favours find faults in YOLOv8n.
+
+## Run reports
+
+Every run script writes an HTML report and a machine-readable log next to its outputs, with no extra flags:
+
+| Script | Report |
+|---|---|
+| `python scripts/run_pipeline.py` | `outputs/runs/<timestamp>/report.html`: the whole system end to end |
+| `python scripts/run_generate.py` | `outputs/generated/report.html` |
+| `python scripts/run_cluster.py` | `outputs/clustering/report.html` |
+| `python scripts/run_select.py` | `outputs/selection/report.html` (`--execute` adds before/after pictures) |
+
+`run_pipeline.py` is the one to open first. It runs, in order: setup checks, knowledge, the RAG index, MR generation and repair with Qwen, clustering, the MR pool, photo features, a step-by-step hybrid walkthrough with real YOLO runs, and a bandit / hybrid / random comparison. Useful options: `--walk-steps`, `--eval-steps`, `--n-generate`, `--n-images`, `--seed`.
+
+What the report contains (`src/amt/reporting`):
+
+- **A chronological timeline.** Every event is numbered and time-stamped in the exact order it happened, each with what happened and why. Python warnings, library log messages and exceptions are captured in order, and the report is still written if the run crashes. Warnings and errors are filterable, and the navigation flags the stage they occurred in.
+- **Every Qwen call**, with the full prompt, the reply, timing and any retry or failure (`LoggedLLM`).
+- **Visual evidence.** For each real MR run: the original photo with YOLO's detections, the changed photo with agreement colouring (green found again, red missed, orange new), and VisDrone's real labels for reference. The executor is not modified: `trace_execution` runs it through a recording detector so the pictures show exactly what was compared.
+- **Charts and tables** for regret, reward, best-MR rate, MR choice per kind of photo and MR similarity. Charts have hover tooltips and a table view, and the page has light and dark themes.
+- One self-contained file (images are embedded), so it can be sent or archived as is.
+
+Levels: *info* is a normal step, *success* a step that worked, *warning* something to be aware of (for example a rejected MR or a Qwen fallback), *error* a real failure. To add events from your own code:
+
+```python
+from amt.reporting import RunSession
+with RunSession("outputs/my_run", "My run") as run:
+    run.phase("Stage name", "what this stage is for")
+    run.info("Something happened", "why it matters", facts={"n": 3})
+```
