@@ -226,6 +226,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:6px 10px;
 thead th{background:var(--wash);font-weight:600;position:sticky;top:0}tbody tr:last-child td,tbody tr:last-child th{border-bottom:0}td{font-variant-numeric:tabular-nums}
 .table-note{color:var(--muted);font-size:12px}
 .badge{display:inline-block;font-size:12px;font-weight:600;padding:0 8px;border-radius:999px;border:1px solid var(--axis);white-space:nowrap}
+.facts .badge{white-space:normal;border-radius:10px}
 .badge.good{border-color:var(--ok);color:var(--ok-ink)}.badge.bad{border-color:var(--bad);color:var(--bad-ink)}.badge.warn{border-color:var(--warn);color:var(--warn-ink)}
 .photos{display:grid;gap:12px;margin:12px 0 4px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
 .photo{margin:0;background:var(--wash);border:1px solid var(--border);border-radius:10px;overflow:hidden}.photo img{display:block;width:100%;height:auto;cursor:zoom-in}

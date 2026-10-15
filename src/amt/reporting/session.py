@@ -185,7 +185,7 @@ class LoggedLLM:
         if self.verbose:
             self.session.info(
                 f"Qwen call #{n}: {purpose}",
-                facts={"model": getattr(self.client, "model", "?"), "temperature": temperature, "seed": seed,
+                facts={"model": getattr(self.client, "model", "?"), "temperature": temperature if temperature is not None else getattr(self.client, "temperature", "default"), "seed": seed,
                        "json mode": json_mode, "reply length": f"{len(reply)} characters"},
                 blocks=[(m["role"].capitalize() + " prompt", m["content"]) for m in messages] + [("Qwen's reply", reply)],
                 duration=took,

@@ -40,6 +40,7 @@ class SelectionLoop:
         param_policy: ParamPolicy | None = None,
         selector=None,
         execute: ExecuteFn | None = None,
+        observer: Callable[..., None] | None = None,
     ):
         if mode not in ("bandit", "hybrid", "random"):
             raise ValueError(f"unknown mode '{mode}'")
@@ -47,6 +48,7 @@ class SelectionLoop:
             raise ValueError("hybrid mode needs a selector")
         self.mrs = {m.mr_id: m for m in mrs}
         self.reward, self.mode, self.seed, self.selector, self.execute = reward, mode, seed, selector, execute
+        self.observer = observer  # observer(event_name, **data) is called at each stage, in order; used for run reports
         self.bandit = bandit or DisjointLinUCB(dim=len(FEATURE_NAMES), seed=seed)
         self.params = param_policy or ParamPolicy(seed=seed)
         self._random = np.random.default_rng([seed, 99])
@@ -55,8 +57,14 @@ class SelectionLoop:
         """Image for a step; depends only on (seed, step), so a resumed run continues the same sequence."""
         return image_ids[int(np.random.default_rng([self.seed, 7, step]).integers(len(image_ids)))]
 
+    def _emit(self, event: str, **data) -> None:
+        if self.observer:
+            self.observer(event, **data)
+
     def step(self, step: int, image_id: str, ctx: ContextFeatures) -> dict:
+        self._emit("step_start", step=step, image_id=image_id, ctx=ctx)
         eligible = eligible_mrs(list(self.mrs.values()), ctx)
+        self._emit("eligibility", step=step, ctx=ctx, pool=list(self.mrs.values()), eligible=eligible)
         if not eligible:
             raise NoEligibleMR(f"no eligible MR for image {image_id}")
         ids = [m.mr_id for m in eligible]
@@ -70,13 +78,17 @@ class SelectionLoop:
         else:
             if self.mode == "bandit":
                 arm, scores = self.bandit.select(x, ids)
+                self._emit("scores", step=step, eligible=eligible, scores=scores)
             else:
                 scores = self.bandit.scores(x, ids)
+                self._emit("scores", step=step, eligible=eligible, scores=scores)
                 selection = self.selector.select(ctx, eligible, scores, seed=self.seed + step)
                 arm = selection.mr_id
             mr = self.mrs[arm]
             params = self.params.choose(mr)
 
+        self._emit("selection", step=step, mode=self.mode, mr=mr, selection=selection)
+        self._emit("params", step=step, mr=mr, params=params, policy=None if self.mode == "random" else self.params)
         result = self.execute(mr, params, image_id) if self.execute else None
         reward = self.reward.reward(mr, params, ctx, step, result)
         if self.mode != "random":
@@ -98,6 +110,7 @@ class SelectionLoop:
             best = self.reward.best_expected(self.mrs[best_id], ctx)
             expected = self.reward.expected(mr, params, ctx)
             record.update(expected=expected, best_mr_id=best_id, best_expected=best, regret=best - expected)
+        self._emit("step_end", step=step, record=record, bandit=self.bandit, result=result)
         return record
 
     def run(self, n_steps, image_ids, contexts, store=None, start_step=0, log=None, save_every=50) -> list[dict]:

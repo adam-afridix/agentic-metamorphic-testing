@@ -35,7 +35,10 @@ def run_pipeline(
     focus: str | None = None,
     duplicate_threshold: float = DEFAULT_DUPLICATE_THRESHOLD,
     log: Callable[[str], None] = lambda msg: None,
+    observer: Callable[..., None] | None = None,
 ) -> PipelineResult:
+    """`observer(event_name, **data)` is called at each stage, in order, for run reports."""
+    emit = observer or (lambda event, **data: None)
     started = time.time()
     generator = MRGenerator(client, knowledge, seed_mrs)
     stats = dict(
@@ -47,12 +50,14 @@ def run_pipeline(
     rounds = -(-n_total // per_call)
     for r in range(rounds):
         names = [m.name for m in validated]
+        emit("round_start", round=r + 1, rounds=rounds, per_call=per_call, existing=names)
         batch = generator.generate(
             n=per_call, n_examples=n_examples, existing_names=names,
             include_knowledge=include_knowledge, include_examples=include_examples,
             focus=focus, seed=seed + r,
         )
         stats["generation_calls"] += 1
+        emit("batch", round=r + 1, batch=batch)
         if batch.parse_error:
             stats["parse_errors"] += 1
             log(f"round {r + 1}: unusable reply ({batch.parse_error})")
@@ -61,7 +66,9 @@ def run_pipeline(
         for cand in batch.candidates:
             stats["generated"] += 1
             stats["schema_invalid"] += cand.mr is None
+            emit("candidate", raw=cand.raw, schema_valid=cand.mr is not None)
             out = improve(cand.raw, client, max_fix_iterations, seed=seed + r)
+            emit("outcome", original=cand.raw, outcome=out)
             stats["fix_calls"] += out.fix_iterations
             if out.accepted:
                 stats["valid_first_try" if out.fix_iterations == 0 else "fixed"] += 1
@@ -78,4 +85,5 @@ def run_pipeline(
     stats.update(redundant=len(redundant), accepted=len(accepted), seconds=round(time.time() - started, 1))
     for m, d in redundant:
         log(f"  {m.mr_id} dropped: {d.similarity:.2f} similar to {d.duplicate_of}")
+    emit("dedupe", accepted=accepted, redundant=redundant)
     return PipelineResult(accepted, rejected, redundant, stats)
