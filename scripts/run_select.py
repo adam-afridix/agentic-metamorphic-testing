@@ -28,6 +28,8 @@ from amt.bandit.reward import SimulatedRewardProvider  # noqa: E402
 from amt.core.config import load_config  # noqa: E402
 from amt.core.visdrone import VisDroneDataset  # noqa: E402
 from amt.knowledge.loaders import load_mr_knowledge_base  # noqa: E402
+from amt.reporting import LoggedLLM, RunSession, Section, Table  # noqa: E402
+from amt.reporting import helpers as rh  # noqa: E402
 from amt.selection import metrics  # noqa: E402
 from amt.selection.loop import SelectionLoop  # noqa: E402
 from amt.selection.pool import load_pool  # noqa: E402
@@ -117,6 +119,7 @@ def main(argv=None) -> int:
     ap.add_argument("--shortlist", type=int, default=4, help="hybrid mode: MRs the bandit hands to Qwen")
     ap.add_argument("--model", default=None, help="hybrid mode: Ollama model")
     ap.add_argument("--resume", action="store_true", help="continue a previous run in --out (bandit/hybrid only)")
+    ap.add_argument("--report-images", type=int, default=6, help="with --execute: real YOLO runs shown with pictures in the report")
     ap.add_argument("--window", type=int, default=50, help="steps per window for the late-run and convergence metrics")
     ap.add_argument("--tolerance", type=float, default=0.1, help="convergence: average regret per step at or below this")
     ap.add_argument("--out", default=str(ROOT / "outputs" / "selection"))
@@ -127,36 +130,63 @@ def main(argv=None) -> int:
     if bad or not modes:
         ap.error(f"--modes must be from {MODES}, got {bad or 'nothing'}")
 
+    out = Path(args.out)
+    run = RunSession(out, "MR selection run", "A contextual bandit chooses which MR to run on which VisDrone photo; rewards are simulated.",
+                     meta={"modes": ", ".join(modes), "steps": args.steps, "seed": args.seed, "reward": "simulated", "real YOLO runs": "yes" if args.execute else "no"})
+    with run:
+        return _select(args, modes, run, out)
+
+
+def _select(args, modes, run: RunSession, out: Path) -> int:
     cfg = load_config()
+    run.phase("MR pool", "Only validated MRs are allowed. Generated MRs given with --generated are re-checked with today's checker.")
     pool, dropped = load_pool(load_mr_knowledge_base(), args.generated)
     for d in dropped:
+        run.warn(f"Generated MR {d['mr_id']} left out", "; ".join(d["errors"]))
         print(f"left out generated MR {d['mr_id']}: {'; '.join(d['errors'])}")
+    run.success(f"Pool ready: {len(pool)} MRs", tables=[rh.mr_table(pool)])
     print(f"MR pool: {len(pool)} validated MRs")
+    names = {m.mr_id: m.name for m in pool}
 
+    run.phase("Photos", "A random sample of the test photos is read once; each photo is summarised in four numbers (large vehicles, object sizes, border objects, brightness).")
     dataset = VisDroneDataset(cfg["paths"]["dataset_root"])
     rng = np.random.default_rng(args.seed)
     image_ids = sorted(dataset.ids()[i] for i in rng.choice(len(dataset), min(args.n_images, len(dataset)), replace=False))
-    out = Path(args.out)
     detector = _detector(cfg) if args.execute else None
     contexts = build_contexts(cfg, dataset, image_ids, args.context_source, out / f"contexts_{args.context_source}.json", detector)
+    kinds = {}
+    for c in contexts.values():
+        kinds[c.bucket()] = kinds.get(c.bucket(), 0) + 1
+    run.success(f"{len(image_ids)} photos ready ({args.context_source} context)", tables=[Table(["Kind of photo", "How many"], [[k, v] for k, v in sorted(kinds.items())])])
 
-    execute = None
+    execute, executions = None, []
     if args.execute:
-        from amt.core.executor import execute_mr
+        from amt.reporting.visuals import execution_images, trace_execution
 
         def execute(mr, params, image_id):
-            return execute_mr(mr, dataset.load_image(dataset.get(image_id)), detector, image_id, params)
+            sample = dataset.get(image_id)
+            image = dataset.load_image(sample)
+            trace = trace_execution(mr, image, detector, params, image_id)
+            executions.append(trace.result)
+            if len(executions) <= args.report_images:  # pictures for the first few runs only, to keep the report small
+                run.info(f"Real YOLO run {len(executions)}: “{mr.name}”", "YOLO on the original photo, YOLO on the changed photo, and how they compare.",
+                         facts=rh.execution_facts(trace.result), images=execution_images(trace, image, dataset.load_annotations(sample)))
+            return trace.result
 
     selector = build_selector(cfg, args) if "hybrid" in modes else None
+    if selector is not None:
+        selector.client = LoggedLLM(selector.client, run, verbose=False)
     reward = SimulatedRewardProvider(seed=args.seed, noise=args.noise)
-    summaries = {}
+    summaries, runs = {}, {}
     for mode in modes:
+        run.phase(f"Policy: {rh.MODE_NAME[mode]}", f"{args.steps} steps. Reward is simulated.")
         store = RunStore(out / mode)
         bandit = params = None
         start = 0
         if args.resume and mode != "random" and store.load_state():
             bandit, params = store.load_state()
             start = len(store.read_steps())
+            run.info("Resuming a previous run", f"Continuing after {start} saved steps with the saved learner state.")
             print(f"[{mode}] resuming after {start} steps")
         else:
             store.reset()
@@ -167,10 +197,14 @@ def main(argv=None) -> int:
             bandit=bandit or DisjointLinUCB(5, alpha=args.alpha, seed=args.seed),
             param_policy=params or ParamPolicy(args.param_policy, seed=args.seed),
         )
-        loop.run(args.steps, image_ids, contexts, store=store, start_step=start, log=print)
+        loop.run(args.steps, image_ids, contexts, store=store, start_step=start,
+                 log=lambda msg: (print(msg), run.info("Progress", msg)))
         steps = store.read_steps()
+        runs[mode] = steps
         summaries[mode] = metrics.summarize(steps, window=args.window, tolerance=args.tolerance)
         store.write_summary(summaries[mode])
+        sm = summaries[mode]
+        run.success(f"{rh.MODE_NAME[mode]} finished", facts={"steps": sm["steps"], "mean reward": round(sm["mean_reward"], 3), "total regret": round(sm.get("total_regret", float("nan")), 1)})
 
     print()
     print_table(summaries)
@@ -183,6 +217,20 @@ def main(argv=None) -> int:
             print(f"  {bucket:<32} {top}")
     print("\nRewards are simulated: this shows the bandit learning the simulator, not finding real YOLOv8 faults.")
     print(f"wrote {out}")
+
+    charts = rh.curves(runs)
+    for mode in modes:
+        if mode != "random":
+            charts.append(rh.frequency_heat(f"Which MR does the {mode} policy pick for each kind of photo?", summaries[mode]["selection_frequency_by_context"], names))
+    run.section(Section("Learning results (simulated reward)", "Lower regret is better. Rewards are simulated, so this shows the learning works, not that real YOLO faults were found.",
+                        tables=[rh.metrics_table(summaries)], charts=charts))
+    if executions:
+        app = [r for r in executions if r.applicable]
+        chart = rh.violation_chart(executions, names)
+        run.section(Section("Real YOLO runs", f"{len(executions)} MR runs; {len(app)} applicable, {sum(r.violation for r in app)} violations. Pictures are shown for the first {min(args.report_images, len(executions))}.",
+                            charts=[chart] if chart else []))
+    best = min(summaries, key=lambda m: summaries[m].get("total_regret", float("inf")))
+    run.summary = {"Policies": ", ".join(modes), "Steps each": args.steps, "Lowest regret": (best, f"{summaries[best].get('total_regret', float('nan')):.1f}")}
     return 0
 
 
