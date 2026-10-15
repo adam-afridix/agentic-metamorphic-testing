@@ -1,6 +1,7 @@
 """Thin client for a local Ollama server (Qwen3). Uses the HTTP API directly via requests."""
 from __future__ import annotations
 
+import copy
 import re
 import time
 
@@ -11,6 +12,12 @@ from amt.core.config import load_config
 
 class LLMError(RuntimeError):
     pass
+
+
+# After a server-side failure the same request would fail the same way (the seed is fixed), so a retry
+# changes the seed and discourages the repetition loops that make Ollama abort with
+# "prediction aborted, token repeat limit reached".
+RETRY_REPEAT_PENALTY = 1.1
 
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -76,6 +83,15 @@ class OllamaClient:
         except requests.RequestException:
             return False
 
+    @staticmethod
+    def _perturbed(payload: dict, attempt: int) -> dict:
+        """A copy of the request for a retry after a server error: new seed, mild repeat penalty."""
+        retry = copy.deepcopy(payload)
+        if "seed" in retry["options"]:
+            retry["options"]["seed"] += attempt
+        retry["options"]["repeat_penalty"] = RETRY_REPEAT_PENALTY
+        return retry
+
     def chat(
         self,
         messages: list[dict],
@@ -102,9 +118,10 @@ class OllamaClient:
             payload["format"] = "json"
 
         last_err: Exception | None = None
+        body = payload
         for attempt in range(self.max_retries + 1):
             try:
-                r = self.session.post(f"{self.host}/api/chat", json=payload, timeout=self.timeout_s)
+                r = self.session.post(f"{self.host}/api/chat", json=body, timeout=self.timeout_s)
             except (requests.ConnectionError, requests.Timeout) as e:
                 last_err = e
             else:
@@ -116,7 +133,8 @@ class OllamaClient:
                     return strip_thinking(content)
                 if r.status_code < 500:
                     raise LLMError(f"Ollama returned {r.status_code}: {r.text[:200]}")
-                last_err = LLMError(f"Ollama returned {r.status_code}")
+                last_err = LLMError(f"Ollama returned {r.status_code}: {r.text[:200]}")
+                body = self._perturbed(payload, attempt + 1)
             if attempt < self.max_retries:
                 self._sleep(2 ** attempt)
         raise LLMError(f"Ollama request failed after {self.max_retries + 1} attempts: {last_err}")
