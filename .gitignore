@@ -20,3 +20,18 @@ runs/
 outputs/
 .vscode/
 .idea/
+
+# Local/project-specific ignores (added for main2)
+models/
+visdrone-dataset*/
+*.safetensors
+*.bundle
+ollama.log
+.env
+
+# Local convenience files (kept local, not committed)
+Research Papers/
+Generaltxt Files/
+knowledge_base/
+predefinedmrsstatements.txt
+Todo.txt
