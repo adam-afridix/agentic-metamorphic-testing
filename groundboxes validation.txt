@@ -1,0 +1,55 @@
+FUTURE OPTION: BOUNDING-BOX VALIDATION FOR FLUX-EDITED IMAGES
+============================================================
+
+Status
+------
+Documented for possible later use. This is NOT part of the current workflow.
+For now, continue with the previously agreed approach and do not add this
+verification pipeline to the active MR execution flow.
+
+Purpose
+-------
+When FLUX edits an image, the edit mask tells the model where it may change
+pixels. It does not provide the final object's exact bounding box or verified
+ground-truth annotation. This future workflow records a way to propose and
+review boxes for FLUX-generated objects.
+
+Possible future workflow
+------------------------
+1. Before editing, preserve the source image and annotations, FLUX edit mask,
+   requested object class, and intended placement region.
+2. Generate the edited image with FLUX and retain its prompt, mask, settings,
+   seed, and model/checkpoint version.
+3. Use an independent open-set detector, such as Grounding DINO, to propose a
+   bounding box for the inserted object from the edited image and a class-text
+   query.
+4. Optionally pass that proposed box to a promptable segmenter, such as SAM 2,
+   to obtain a candidate object mask. Derive a tight box around the segmented
+   pixels and check that it is consistent with the intended edit region.
+5. Review the proposed class, mask, and box. Human correction/approval is
+   required for uncertain cases, including small or overlapping objects.
+6. Check that annotations for protected objects outside the edit region remain
+   valid. Save approved labels as the follow-up image's ground truth.
+7. Store the approved image and annotations with the generation and review
+   metadata so the test can be reproduced and audited.
+
+Important limitations
+---------------------
+- Detector and segmentation outputs are annotation proposals, not guaranteed
+  ground truth.
+- Small aerial objects, including VisDrone vehicles, may be difficult to
+  localize or segment reliably; manually review these cases.
+- Do not use the detector under test to create its own ground-truth labels.
+- Do not use OneFormer to segment an object that does not yet exist in the
+  source image. The post-edit proposal step operates on the generated image.
+- This file is a future design note. It does not change current MR definitions,
+  selection, or execution.
+
+References
+----------
+Grounding DINO official implementation:
+https://github.com/IDEA-Research/GroundingDINO
+
+SAM 2 official implementation:
+https://github.com/facebookresearch/sam2
+
