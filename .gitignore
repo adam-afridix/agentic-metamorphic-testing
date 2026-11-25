@@ -35,3 +35,13 @@ Generaltxt Files/
 knowledge_base/
 predefinedmrsstatements.txt
 Todo.txt
+
+# Version the curated MR references while keeping other local knowledge files ignored.
+!knowledge_base/
+knowledge_base/*
+!knowledge_base/MRList.txt
+!knowledge_base/MR_GENERATION_KNOWLEDGE_BASE.md
+!knowledge_base/predefinedmrsstatements.txt
+!knowledge_base/fordocumentation.md
+!knowledge_base/groundboxes validation.txt
+!knowledge_base/mr_structure_based_upon_type.md

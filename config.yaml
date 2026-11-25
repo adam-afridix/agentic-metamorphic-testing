@@ -4,6 +4,20 @@ paths:
   visdrone_knowledge: data/knowledge/visdrone_knowledge.json
   mr_knowledge_base: data/knowledge/mr_knowledge_base.json
   rag_index: outputs/rag_index
+mr_generation:
+  # This phase only proposes MRs; it does not transform images or run the detector.
+  dataset_root: "visdrone-dataset (kushagrapanfya)/versions/1/VisDrone2019-DET-test-dev"
+  output_jsonl: "outputs/mr_generation/test-dev/candidates.jsonl"
+  ollama_host: "http://localhost:11434"
+  timeout_s: 600
+  num_ctx: 16384
+  model_modes:
+    # Qwen3:8B is text-only; it receives the image's annotation-derived context.
+    text:
+      model: "qwen3:8b"
+    # Requires this separate vision model tag to be installed in Ollama.
+    vision:
+      model: "qwen3-vl:8b-instruct"
 detector:
   imgsz: 640
   conf: 0.25

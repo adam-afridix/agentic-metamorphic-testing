@@ -48,24 +48,42 @@ Annotation lines are `x,y,w,h,score,category,truncation,occlusion`. Category 0 i
 
 ## MR generation and clustering (Saim)
 
-Needs Ollama running with the model pulled: `ollama pull qwen3:4b`. No extra Python packages beyond `requirements.txt`.
+### Per-image candidate generation (current implementation stage)
 
-```powershell
-python scripts/run_generate.py --n 6        # Qwen proposes MRs, validator/fixer checks them
-python scripts/run_cluster.py --generated outputs/generated/accepted.json
+This entry point processes only the labeled `VisDrone2019-DET-test-dev` images,
+one at a time, and saves 3-5 validated MR candidates per image as JSONL. It only
+generates candidates; it does not execute transformations, call FLUX, run YOLO,
+or perform bandit selection.
+
+The model adapters are separate and clearly named:
+
+- `ollama_qwen3_text.py`: uses `qwen3:8b` with annotation-derived image context;
+  this text-only model does not receive image pixels.
+- `ollama_qwen3_vl.py`: sends the image pixels to an Ollama Qwen3-VL model. The
+  configured tag is `qwen3-vl:8b-instruct` and must be pulled separately.
+
+The MR structure, predefined statements, and generation knowledge base are
+loaded read-only from `knowledge_base/`. Candidate records are schema-checked
+and operation-checked before being saved. Invalid generations are recorded as
+per-image errors and can be retried on a later run.
+
+```bash
+ollama pull qwen3-vl:8b-instruct
+python scripts/generate_test_image_mrs.py --mode vision --limit 5
+python scripts/generate_test_image_mrs.py --mode vision
 ```
 
-Pipeline (`src/amt/generation`, `src/amt/clustering`):
+Use `--mode text` only when intentionally generating from annotation-derived
+context rather than image pixels. That mode uses the locally installed
+`qwen3:8b` model.
 
-1. `prompts.py` builds the prompt from the VisDrone knowledge, the list of transforms the executor supports, relation rules and existing MRs as templates. `--no-knowledge` / `--no-examples` reproduce the ablation in Canizares et al.
-2. `generator.py` calls Qwen in JSON mode and parses the reply. Pipeline-owned fields (`mr_id`, `source`, `status`, `generator`) are always overwritten.
-3. `validator.py` checks syntax, executability (the transform really runs, parameters stay in semantics-preserving ranges) and the frame condition (declared `affects_boxes` and `box_mapping` match what the transform does).
-4. `fixer.py` sends validation errors back to Qwen. It stops when the MR passes, at `--max-fix` iterations, or when a fix does not improve things. MRs that still fail are written to `rejected.json` with their errors.
-5. `clustering/signature.py` builds a token signature per MR and a weighted Jaccard similarity. `clustering/cluster.py` clusters MRs (agglomerative, average linkage), picks a predefined representative per cluster, and flags generated MRs that are at least 0.9 similar to an existing one.
+Output defaults to `outputs/mr_generation/test-dev/candidates.jsonl`. Successful
+image IDs are skipped on subsequent runs; use `--overwrite` to start a fresh
+output file. `--model` overrides the model tag for the selected mode.
 
-Outputs land in `outputs/generated/` and `outputs/clustering/` (not tracked by git).
-
-Limits to keep in mind: validation is static. It shows an MR is well formed and executable, not that it is a *good* MR for YOLO. Generated MRs can only use the transforms in `core/transforms.py`.
+Requirements are already listed in `requirements.txt`. Start Ollama and ensure
+the requested model tag is available with `ollama list` before running. The
+vision mode additionally requires `qwen3-vl:8b-instruct` to be installed.
 
 ## MR selection (Hanzlah)
 
