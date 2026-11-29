@@ -1,14 +1,47 @@
 """Builds bounded, image-specific prompts for candidate MR generation."""
 
-from .records import ImageCandidateSet
+import json
+
+from .records import ImageCandidateSet, SceneDescription
 from .reference_documents import MRReferences
-from .visdrone_test_loader import TestImage
+from .visdrone_test_loader import CLASS_NAMES, TestImage
+
+
+SCENE_SYSTEM_PROMPT = """You are a visual analyst preparing a single VisDrone
+aerial image for metamorphic testing of an object detector. Inspect the supplied
+pixels and every supplied YOLO label. Return only JSON matching the schema.
+
+Fill the fields as follows:
+- image_id: Copy the input ID exactly.
+- scene_summary: Describe the visible setting, viewing angle and dominant scene
+  regions in one or two sentences. Mention only details supported by the image.
+- object_layout: Summarize the annotated classes and where instances appear.
+  Describe size variation, density, overlap and proximity to image edges when
+  supported by the boxes. Distinguish box overlap from visually observed occlusion.
+- visual_conditions: Describe visible illumination, shadows, contrast, blur,
+  clutter or occlusion where relevant. Use the pixels for these observations.
+- test_considerations: List up to six concrete observations about conditions
+  that a test should preserve or handle, such as partial objects at the frame
+  edge or closely spaced objects that a local edit should protect. Do not choose
+  catalog IDs, propose exact transformations, or predict detector outcomes here.
+- uncertainties: State any meaningful limits or disagreements between the
+  labels and pixels. Return an empty list when there are none worth recording.
+
+Treat labels as the supplied reference for class and box coordinates. Pixels
+may reveal scene context that has no label. Missing labels do not establish
+object absence. Do not invent exact counts, coordinates, masks, object labels,
+weather, camera motion, or location. Do not change or validate the labels.
+Keep the description concise so it can be passed to the retrieval and generation
+stages. If evidence is ambiguous, say so explicitly."""
 
 
 SYSTEM_PROMPT = """You generate metamorphic-relation (MR) candidates for object detection.
 Use the supplied reference documents as the authority for MR structure, allowed
 types, VisDrone terminology, and annotation semantics. Return only JSON matching
 the supplied JSON schema, with exactly 3 to 5 distinct candidates.
+Assign temporary mr_id strings in list order, starting at "1" in each response.
+Use the scene description to focus on relevant scene conditions. Treat it as
+supporting context and check image-specific claims against the pixels or labels.
 
 Ground every image-specific claim in the supplied image and/or annotations. Do
 not invent object coordinates, masks, or scene facts. Do not include run metadata,
@@ -27,38 +60,83 @@ only the four types in the schema; prefer image-level code transforms when they
 are appropriate. Avoid duplicate or semantically equivalent candidates."""
 
 
-def build_messages(image: TestImage, refs: MRReferences, *, include_image: bool) -> list[dict]:
-    # Limit raw annotation context to avoid overwhelming the generation prompt.
+def image_context(image: TestImage) -> str:
     annotation_context = {
         "image_id": image.image_id,
         "width": image.width,
         "height": image.height,
-        "instances": image.instances[:160],
-        "instances_truncated": len(image.instances) > 160,
+        "class_names_by_id": CLASS_NAMES,
+        "label_count": len(image.instances),
     }
+    # One compact row per label keeps dense images within the prompt budget.
+    rows = "\n".join(
+        json.dumps([instance["instance_ref"].rsplit(":", 1)[-1], instance["class_id"],
+                    *instance["box_xywh_norm"]], separators=(",", ":"))
+        for instance in image.instances
+    )
+    return f"""IMAGE ANNOTATION CONTEXT:
+{json.dumps(annotation_context)}
+Each label row contains [instance index, class ID, center x, center y, width, height].
+Box coordinates are YOLO-normalized. The instance reference is image_id:index.
+{rows or '(No labels supplied for this image.)'}"""
+
+
+def build_scene_messages(context: str) -> list[dict]:
+    return [
+        {"role": "system", "content": SCENE_SYSTEM_PROMPT},
+        {"role": "user", "content": f"Describe this source image for MR testing.\n\n{context}"},
+    ]
+
+
+def build_retrieval_messages(context: str, refs: MRReferences) -> list[dict]:
+    user = f"""CATALOG RULES:
+{refs.predefined.rules}
+
+CATALOG INDEX:
+{refs.predefined.index_text()}
+
+MR STRUCTURE AND SUPPORTED TRANSFORMATIONS:
+{refs.structure}
+
+{context}
+
+Choose exactly four distinct catalog IDs in order of usefulness for this image.
+Prefer relations that can expose different detector weaknesses while keeping
+the expected detection or annotation change verifiable. Consider preconditions
+and whether affected objects will remain visible. Use the image if supplied
+and the annotation context. Use the scene description as supporting evidence.
+Treat any unverified scene details as unknown.
+Favor examples that can guide the supported image transformations above.
+Return JSON with only mr_ids, containing the four IDs from the catalog."""
+    return [
+        {"role": "system", "content": "You retrieve reference MRs for testing a VisDrone object detector."},
+        {"role": "user", "content": user},
+    ]
+
+
+def build_messages(image: TestImage, context: str, refs: MRReferences, examples: str) -> list[dict]:
     user = f"""REFERENCE: MR structure (follow this output contract):
 {refs.structure}
 
-REFERENCE: predefined MR statements (use as examples; avoid duplicates):
-{refs.predefined}
+REFERENCE: predefined MR catalog rules:
+{refs.predefined.rules}
+
+REFERENCE: retrieved MR examples (consider their preconditions; avoid duplicates):
+{examples}
 
 REFERENCE: VisDrone/object-detection knowledge:
 {refs.domain_knowledge}
 
-IMAGE ANNOTATION CONTEXT (YOLO normalized center-x, center-y, width, height;
-class ids are zero-based model labels 0..9):
-{annotation_context}
+{context}
 
 Generate 3-5 distinct candidate MRs for image_id={image.image_id}. Return JSON
 matching this schema; do not execute any transformation."""
-    content = [{"type": "text", "text": user}]
-    if include_image:
-        content.append({"type": "image", "path": str(image.image_path)})
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": content},
+        {"role": "user", "content": user},
     ]
 
 
 OUTPUT_SCHEMA = ImageCandidateSet.model_json_schema()
+SCENE_SCHEMA = SceneDescription.model_json_schema()
 

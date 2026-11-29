@@ -36,7 +36,7 @@ def run_generation(*, project_root: Path, dataset_root: Path, output_path: Path,
             attempted += 1
             try:
                 result = generator.generate(image, refs)
-                record = {"status": "accepted", **result.model_dump()}
+                record = {"status": "accepted", **result.model_dump(exclude_none=True)}
                 accepted += 1
             except Exception as exc:  # Keep failures attributable to their image and continue.
                 record = {"status": "error", "image_id": image.image_id,

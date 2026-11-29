@@ -7,6 +7,17 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class SceneDescription(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    image_id: str
+    scene_summary: str = Field(min_length=1, max_length=500)
+    object_layout: str = Field(min_length=1, max_length=700)
+    visual_conditions: str = Field(min_length=1, max_length=600)
+    test_considerations: list[str] = Field(min_length=1, max_length=6)
+    uncertainties: list[str] = Field(max_length=6)
+
+
 class CandidateMR(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -30,6 +41,11 @@ class ImageCandidateSet(BaseModel):
 
     image_id: str
     candidates: list[CandidateMR] = Field(min_length=3, max_length=5)
+
+
+class GenerationResult(ImageCandidateSet):
+    scene_description: SceneDescription | None = None
+    retrieved_mr_ids: list[str]
 
 
 CODE_OPS = {

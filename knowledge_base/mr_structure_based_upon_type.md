@@ -2,7 +2,7 @@
 
 ## Design rule
 
-The LLM should return only fields used by the next pipeline stages: the selector needs an MR identity/type, the executor needs an operation and its inputs, and the oracle needs the expected detection/annotation relationship. Do not ask the LLM to generate runtime bookkeeping, model internals, implementation versions, or fields that are fixed in configuration.
+The LLM should return only fields used by the next pipeline stages: the selector needs a response-local candidate number and type, the executor needs an operation and its inputs, and the oracle needs the expected detection/annotation relationship. Do not ask the LLM to generate runtime bookkeeping, model internals, implementation versions, or fields that are fixed in configuration.
 
 Use a small common record and a type-specific `parameters` object. Reject unknown fields and invalid values. Gherkin is for humans; execution uses the structured fields.
 
@@ -11,7 +11,7 @@ The project discussion names three types and has treated VISTA/video as a fourth
 ## Common candidate fields
 
 ```yaml
-mr_id: "DET-CODE-HFLIP-001"
+mr_id: "1"
 type: "code_image"  # code_image | flux_masked_edit | instruct_edit | video_sequence
 gherkin: |
   Given a labeled image
@@ -23,14 +23,18 @@ expected:
   annotation_rule: "horizontal_flip_xyxy"
 ```
 
-`mr_id` is stable. The candidate should not contain `run_id`, source/output paths, sampled-value history, seed, model checkpoint, code version, validation result, or reviewer status. The executor/runner records those in a separate run record. Fixed settings such as model ID, inference defaults, and device belong in application configuration unless the MR itself is meant to vary them.
+In the LLM response, `mr_id` is a temporary candidate number encoded as a string. Return 3 to 5 candidates for the test image and number them consecutively in list order starting at `"1"`. For example, a three-candidate response uses `"1"`, `"2"`, and `"3"`. Start again at `"1"` in every response. The temporary number is the only MR identifier the LLM assigns.
+
+After selection, the selector assigns the selected MR a persistent `mr_id` in the form `MR-<test_image_stem>-I<iteration>`, using the input test image's filename without its extension and the pipeline's iteration number. For example, selecting an MR for `frame_0007.jpg` at iteration 12 gives `MR-frame_0007-I12`. The selection record can retain the original number as `candidate_index` to trace the selected MR to the generation response.
+
+The candidate should not contain `run_id`, source/output paths, sampled-value history, seed, model checkpoint, code version, validation result, or reviewer status. The executor/runner records those in a separate run record. Fixed settings such as model ID, inference defaults, and device belong in application configuration unless the MR itself is meant to vary them.
 
 ## 1. Code-based whole-image transformation
 
 Use only an allowlisted `operation`. Its parameter object contains just the values the selected operation needs. Do not include generic geometry/interpolation/randomness fields when that operation does not use them.
 
 ```yaml
-mr_id: "DET-CODE-ROTATE-001"
+mr_id: "1"
 type: "code_image"
 gherkin: |
   Given a labeled image
@@ -69,7 +73,7 @@ Parameter bounds and permitted choices should be defined outside the generated c
 The candidate supplies the requested local change and its target. The source image, constructed mask artifact, and fixed FLUX configuration are provided by the execution pipeline. If placement is computed later, request a placement policy/target region rather than pretending the LLM already knows exact image coordinates.
 
 ```yaml
-mr_id: "DET-FLUX-INSERT-CAR-001"
+mr_id: "2"
 type: "flux_masked_edit"
 gherkin: |
   Given a source image and verified annotations
@@ -94,7 +98,7 @@ Only if the next stage itself consumes a box or mask specification, include a fi
 This candidate provides an instruction for a broad image change. The source image is a pipeline input; omit a mask unless the actual configured wrapper uses one. Keep fixed inference settings in configuration.
 
 ```yaml
-mr_id: "DET-INSTRUCT-WEATHER-001"
+mr_id: "3"
 type: "instruct_edit"
 gherkin: |
   Given a labeled image
@@ -115,7 +119,7 @@ Because instruction-based editing may alter object appearance, position, or visi
 Keep only sequence-level fields that the chosen video executor consumes. Put its model-specific settings in configuration unless the experiment explicitly varies them.
 
 ```yaml
-mr_id: "DET-VIDEO-WEATHER-001"
+mr_id: "4"
 type: "video_sequence"
 gherkin: |
   Given a labeled driving sequence
@@ -133,8 +137,8 @@ expected:
 
 ```yaml
 run_id: "..."
-mr_id: "DET-CODE-ROTATE-001"
-source_image_id: "..."
+mr_id: "MR-frame_0007-I12"
+source_image_id: "frame_0007"
 chosen_parameters: {angle_degrees: 5, border_policy: "reflect"}
 seed: 17
 output_image: "..."
@@ -142,5 +146,5 @@ output_annotations: "..."
 validation_status: "accepted | rejected | review"
 ```
 
-The runner records actual values, artifacts, seeds, model/version details, and verification outcomes. This keeps generated MR candidates short while preserving reproducibility. A validator checks that the MR ID/type/operation are allowed, required parameters are present, values are in bounds, and the expected annotation rule matches the operation before execution.
+The runner records actual values, artifacts, seeds, model/version details, and verification outcomes. This keeps generated MR candidates short while preserving reproducibility. Before execution, the pipeline should validate response-local numbering, type, operation, required parameters, parameter bounds, and alignment between the annotation rule and the operation.
 

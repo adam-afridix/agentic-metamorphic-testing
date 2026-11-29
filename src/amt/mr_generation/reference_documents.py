@@ -3,11 +3,13 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from .predefined_retrieval import PredefinedCatalog
+
 
 @dataclass(frozen=True)
 class MRReferences:
     structure: str
-    predefined: str
+    predefined: PredefinedCatalog
     domain_knowledge: str
 
 
@@ -21,7 +23,9 @@ def load_references(root: Path) -> MRReferences:
     missing = [str(path) for path in paths.values() if not path.is_file()]
     if missing:
         raise FileNotFoundError("Missing MR reference document(s): " + ", ".join(missing))
-    return MRReferences(**{
-        key: path.read_text(encoding="utf-8-sig") for key, path in paths.items()
-    })
+    return MRReferences(
+        structure=paths["structure"].read_text(encoding="utf-8-sig"),
+        predefined=PredefinedCatalog.from_text(paths["predefined"].read_text(encoding="utf-8-sig")),
+        domain_knowledge=paths["domain_knowledge"].read_text(encoding="utf-8-sig"),
+    )
 

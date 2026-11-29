@@ -44,7 +44,7 @@ python -m pytest -m slow      # also runs YOLO on real VisDrone images
 ## Dataset note
 
 Annotation lines are `x,y,w,h,score,category,truncation,occlusion`. Category 0 is an ignored region and 11 is "others".
-`yolov8n.pt` is trained on COCO, so detections are mapped to VisDrone class ids through `detector.coco_to_visdrone` in `config.yaml`.
+`yolov8n.pt` is trained on COCO. The current candidate-generation workflow uses VisDrone labels directly and does not load detector weights.
 
 ## MR generation and clustering (Saim)
 
@@ -62,20 +62,24 @@ The model adapters are separate and clearly named:
 - `ollama_qwen3_vl.py`: sends the image pixels to an Ollama Qwen3-VL model. The
   configured tag is `qwen3-vl:8b-instruct` and must be pulled separately.
 
-The MR structure, predefined statements, and generation knowledge base are
-loaded read-only from `knowledge_base/`. Candidate records are schema-checked
-and operation-checked before being saved. Invalid generations are recorded as
-per-image errors and can be retried on a later run.
+In vision mode, each image goes through three Ollama requests. Qwen3-VL first
+describes the image using the pixels and all YOLO labels in its annotation file.
+It then uses that description and the full catalog index to select four MR
+reference IDs. The code validates those IDs and passes the selected entries in
+full to the generation prompt, along with the scene description, catalog rules,
+MR structure, and domain knowledge. The output record includes the validated
+candidates, the scene description, and the retrieved catalog IDs. Errors are
+recorded per image and can be retried on a later run.
 
 ```bash
 ollama pull qwen3-vl:8b-instruct
-python scripts/generate_test_image_mrs.py --mode vision --limit 5
-python scripts/generate_test_image_mrs.py --mode vision
+python main.py --limit 5
+python main.py
 ```
 
-Use `--mode text` only when intentionally generating from annotation-derived
-context rather than image pixels. That mode uses the locally installed
-`qwen3:8b` model.
+Use `--mode text` for annotation-only retrieval and generation. That mode skips
+the scene-description request and uses the locally installed `qwen3:8b` model.
+The original `scripts/generate_test_image_mrs.py` command also runs this workflow.
 
 Output defaults to `outputs/mr_generation/test-dev/candidates.jsonl`. Successful
 image IDs are skipped on subsequent runs; use `--overwrite` to start a fresh
