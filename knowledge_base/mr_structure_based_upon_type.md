@@ -91,7 +91,7 @@ expected:
   annotation_rule: "verify_and_add_generated_instance"
 ```
 
-Only if the next stage itself consumes a box or mask specification, include a field such as `target_region` or `mask_ref`. Otherwise these are created by the placement/mask stage, not generated speculatively by the LLM. Store the final mask, rendered prompt, seed, model settings, and output paths in the run record. FLUX output does not automatically provide ground-truth boxes; annotation review is required for added, removed, or changed objects.
+For `remove`, `replace`, and `local_attribute_change`, include `parameters.target_ref` copied from the source annotation in `image_id:index` format. For `replace`, `class_name` specifies the new class while `target_ref` identifies the original object. One replacement uses one target and `count: 1`. Write `parameters.prompt` as the instruction for FLUX, describing the visual result inside the mask. The mask stage computes the mask from the source image and annotations. Store the final mask, rendered prompt, seed, model settings, and output paths in the run record. Verify annotations for added, removed, or changed objects after running FLUX.
 
 ## 3. InstructPix2Pix image edit
 

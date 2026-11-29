@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate VisDrone MR candidates and optionally select one per image."""
+"""Generate VisDrone MR candidates, select one, and optionally prepare its edit mask."""
 
 from __future__ import annotations
 
@@ -48,6 +48,18 @@ def pool_digest(record: dict) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def mask_input_digest(image: TestImage, mr: dict, settings: dict) -> str:
+    source = image.image_path.stat()
+    return pool_digest({"source": str(image.image_path), "size": source.st_size, "mtime_ns": source.st_mtime_ns,
+                        "instances": image.instances, "mr": mr, "settings": settings})
+
+
+def mask_is_current(image: TestImage, mr: dict, settings: dict, record: dict | None) -> bool:
+    return (record is not None and isinstance(record.get("mask_path"), str)
+            and Path(record["mask_path"]).is_file()
+            and record.get("input_sha256") == mask_input_digest(image, mr, settings))
+
+
 def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
                   generators: list[OllamaStages], *, include_image: bool, ensemble: bool) -> GenerationResult:
     context = image_context(image)
@@ -85,10 +97,12 @@ def main() -> int:
                         help="generate with one model or three independent models")
     parser.add_argument("--model", help="text-only Ollama model tag for single-model generation")
     parser.add_argument("--select", action="store_true", help="select one MR from each three-model pool")
+    parser.add_argument("--segment", action="store_true", help="prepare OneFormer masks for selected FLUX edits")
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
     parser.add_argument("--limit", type=int, help="process at most this many new images")
     parser.add_argument("--output", type=Path, help="override the JSONL candidate output path")
-    parser.add_argument("--overwrite", action="store_true", help="replace the candidate output and this iteration's selection output")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="replace the candidate output and the requested outputs for this iteration")
     args = parser.parse_args()
 
     import yaml
@@ -102,12 +116,27 @@ def main() -> int:
         parser.error("--select requires the three-model ensemble")
     if args.select and (args.iteration is None or args.iteration <= 0):
         parser.error("--select requires a positive --iteration number")
+    if args.segment and not args.select:
+        parser.error("--segment requires --select and a positive --iteration")
     text_model = args.model or settings["model_modes"]["text"]["model"]
     vision_model = settings["model_modes"]["vision"]["model"]
     generation_settings = settings["ensemble"] if ensemble else settings
     dataset_root = PROJECT_ROOT / settings["dataset_root"]
     output_path = args.output or (PROJECT_ROOT / generation_settings["output_jsonl"])
     selection_path = output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl") if args.select else None
+    segmentation_path = None
+    mask_directory = None
+    segmenter = None
+    completed_masks = {}
+    if args.segment:
+        from amt.mr_generation.segmentation import MaskNeedsReview, OneFormerMasks
+
+        segmentation_path = selection_path.with_suffix(".segmentation.jsonl")
+        mask_directory = selection_path.with_suffix(".masks").resolve()
+        segmentation_settings = settings["segmentation"]
+        segmenter = OneFormerMasks(segmentation_settings, PROJECT_ROOT)
+        if not args.overwrite:
+            completed_masks = read_completed(segmentation_path, {"ready"})
     refs = load_references(PROJECT_ROOT)
     include_image = args.mode == "vision"
     generator_tags = generation_settings["models"] if ensemble else [text_model]
@@ -128,12 +157,14 @@ def main() -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
-    if args.limit != 0:
+    models_checked = False
+    if args.limit != 0 and segmenter is None:
         try:
             required_models = [analysis.model, *generator_tags]
             if selector is not None:
                 required_models.append(selector.model)
             analysis.check_models_available(required_models)
+            models_checked = True
         except RuntimeError as exc:
             print(exc, file=sys.stderr)
             return 1
@@ -145,19 +176,33 @@ def main() -> int:
         completed_selection = read_completed(selection_path, {"selected", "no_selection"})
     file_mode = "w" if args.overwrite else "a"
     selection_file = selection_path.open(file_mode, encoding="utf-8") if selection_path else nullcontext()
+    segmentation_file = segmentation_path.open(file_mode, encoding="utf-8") if segmentation_path else nullcontext()
     attempted = accepted = errors = skipped = 0
     selected = no_selection = 0
-    with selection_file as selection_output, output_path.open(file_mode, encoding="utf-8") as output:
+    masks_ready = masks_need_review = 0
+    with (selection_file as selection_output, segmentation_file as segmentation_output,
+          output_path.open(file_mode, encoding="utf-8") as output):
         for image in iter_test_images(dataset_root):
             cached = existing.get(image.image_id)
             previous_selection = completed_selection.get(image.image_id)
-            if cached is not None and (selector is None or (
-                previous_selection is not None and previous_selection.get("candidate_pool_sha256") == pool_digest(cached)
-            )):
+            selection_is_current = (cached is not None and previous_selection is not None
+                                    and previous_selection.get("candidate_pool_sha256") == pool_digest(cached))
+            previous_mr = (previous_selection.get("selected_mr") or {}) if selection_is_current else {}
+            mask_pending = (segmenter is not None and previous_mr.get("type") == "flux_masked_edit"
+                            and not mask_is_current(image, previous_mr, segmentation_settings,
+                                                    completed_masks.get(image.image_id)))
+            if cached is not None and (selector is None or (selection_is_current and not mask_pending)):
                 skipped += 1
                 continue
             if args.limit is not None and attempted >= args.limit:
                 break
+            if segmenter is not None and not selection_is_current and not models_checked:
+                try:
+                    analysis.check_models_available([analysis.model, *generator_tags, selector.model])
+                except RuntimeError as exc:
+                    print(exc, file=sys.stderr)
+                    return 1
+                models_checked = True
             attempted += 1
 
             generation_record = cached
@@ -176,31 +221,55 @@ def main() -> int:
 
             if selector is None or selection_output is None:
                 continue
-            try:
-                if cached is not None:
-                    result = GenerationResult.model_validate({key: value for key, value in cached.items() if key != "status"})
-                if len(result.candidates) != 3 or len({mr.mr_id for mr in result.candidates}) != 3:
-                    raise ValueError("Selection needs exactly three proposals with distinct candidate IDs")
-                pool, ineligible = prepare_candidates(image, result.candidates, args.iteration)
-                if pool:
-                    messages = build_selection_messages(image, result.scene_description, pool)
-                    decision = selector.select_candidate(messages, list(pool))
-                else:
-                    decision = SelectionDecision(selected_candidate_id=None, reason="No candidate passed eligibility checks.")
-                record = selection_record(image, result, args.iteration, selector.model, pool, ineligible, decision)
-                selected += record["status"] == "selected"
-                no_selection += record["status"] == "no_selection"
-            except (RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
-                record = {"status": "error", "image_id": image.image_id, "iteration": args.iteration,
-                          "selector_model": selector.model, "error_type": type(exc).__name__, "error": str(exc)}
-                errors += 1
-            record["candidate_pool_sha256"] = pool_digest(generation_record)
-            write_record(selection_output, record)
+            if selection_is_current:
+                record = previous_selection
+            else:
+                try:
+                    if cached is not None:
+                        result = GenerationResult.model_validate({key: value for key, value in cached.items() if key != "status"})
+                    if len(result.candidates) != 3 or len({mr.mr_id for mr in result.candidates}) != 3:
+                        raise ValueError("Selection needs exactly three proposals with distinct candidate IDs")
+                    pool, ineligible = prepare_candidates(image, result.candidates, args.iteration)
+                    if pool:
+                        messages = build_selection_messages(image, result.scene_description, pool)
+                        decision = selector.select_candidate(messages, list(pool))
+                    else:
+                        decision = SelectionDecision(selected_candidate_id=None, reason="No candidate passed eligibility checks.")
+                    record = selection_record(image, result, args.iteration, selector.model, pool, ineligible, decision)
+                    selected += record["status"] == "selected"
+                    no_selection += record["status"] == "no_selection"
+                except (RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
+                    record = {"status": "error", "image_id": image.image_id, "iteration": args.iteration,
+                              "selector_model": selector.model, "error_type": type(exc).__name__, "error": str(exc)}
+                    errors += 1
+                record["candidate_pool_sha256"] = pool_digest(generation_record)
+                write_record(selection_output, record)
+
+            mr = record.get("selected_mr") or {}
+            if segmenter is not None and mr.get("type") == "flux_masked_edit":
+                segmentation_record = {
+                    "image_id": image.image_id, "mr_id": mr["mr_id"], "iteration": args.iteration,
+                    "model": segmentation_settings["model"], "operation": mr["parameters"]["operation"],
+                    "input_sha256": mask_input_digest(image, mr, segmentation_settings),
+                }
+                try:
+                    segmentation_record.update(segmenter.prepare(image, mr, mask_directory))
+                    masks_ready += 1
+                except MaskNeedsReview as exc:
+                    segmentation_record.update(status="needs_review", reason=str(exc))
+                    masks_need_review += 1
+                except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+                    segmentation_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
+                    errors += 1
+                write_record(segmentation_output, segmentation_record)
 
     summary = {"attempted": attempted, "accepted": accepted, "errors": errors,
                "skipped_existing": skipped, "output": str(output_path)}
     if selection_path is not None:
         summary.update(selected=selected, no_selection=no_selection, selection_output=str(selection_path))
+    if segmentation_path is not None:
+        summary.update(masks_ready=masks_ready, masks_need_review=masks_need_review,
+                       segmentation_output=str(segmentation_path))
     print(summary)
     return 0 if errors == 0 else 1
 

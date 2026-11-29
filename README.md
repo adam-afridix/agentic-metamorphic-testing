@@ -129,6 +129,37 @@ skips completed decisions for identical pools. Use a new iteration to judge the
 same pools again. `--overwrite` regenerates the pools and replaces the decisions
 for the specified iteration. Selection prepares a candidate for later execution.
 
+### Prepare OneFormer masks for selected edits
+
+The OneFormer stage uses the local COCO DiNAT-Large checkpoint configured under
+`mr_generation.segmentation`. Use a Linux or WSL2 CUDA environment. The following
+setup uses Python 3.10, PyTorch 2.6 with CUDA 12.6, and its matching NATTEN wheel.
+Run these commands from the repository root in that environment with local Ollama
+available at the configured loopback address for new generation and selection.
+
+```bash
+python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu126
+python -m pip install -r requirements.txt transformers==4.57.6
+python -m pip install 'natten==0.17.5+torch260cu126' -f https://whl.natten.org
+hf download shi-labs/oneformer_coco_dinat_large config.json preprocessor_config.json pytorch_model.bin vocab.json merges.txt tokenizer_config.json special_tokens_map.json --local-dir models/oneformer_coco_dinat_large
+hf download shi-labs/oneformer_demo coco_panoptic.json --repo-type dataset --local-dir models/oneformer_coco_dinat_large
+python main.py --select --segment --iteration 1 --limit 1
+```
+
+OneFormer runs in FP32 on one image at a time and returns its weights to CPU
+after inference so Ollama can use the GPU again. For a selected FLUX insertion,
+semantic segmentation finds open patches on a configured surface, using existing
+instances of the requested class to estimate the footprint. For removal,
+replacement, or a local appearance change, instance segmentation matches the
+target annotation using class and box overlap. Cases with insufficient evidence
+are recorded as `needs_review`.
+
+The `.segmentation.jsonl` file records the outcome for each selected FLUX edit,
+including peak VRAM reserved by PyTorch when a CUDA mask is saved.
+The adjacent `.masks` directory contains original-size PNGs named after the final
+MR IDs. White pixels mark editable areas. The selected MR retains the FLUX text
+prompt. Existing selection records can be reused to prepare missing masks.
+
 ## MR selection (Hanzlah)
 
 Needs `sentence-transformers` and `faiss-cpu` (in `requirements.txt`; they download `all-MiniLM-L6-v2`, about 90 MB, on first use). The bandit and the simulated-reward demo need no LLM; only `--modes hybrid` needs Ollama.

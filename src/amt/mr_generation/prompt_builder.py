@@ -50,8 +50,11 @@ operation fields shown in the MR structure, and stay within these bounds: rotate
 angle is -10, -5, 5, or 10 degrees; brightness/contrast/saturation factor is
 0.7-1.3; Gaussian blur kernel is 3, 5, 7, or 9; Gaussian noise standard
 deviation is 1-15; JPEG quality is 30-95. Crop coordinates must fit the supplied
-image dimensions. For edit MRs, state a target class and placement policy; do not
-pretend an exact target box has already been computed. For each candidate, include
+image dimensions. For a FLUX insertion, give the new class and placement policy.
+For FLUX remove, replace, and local_attribute_change, copy one existing label's
+exact image_id:index into parameters.target_ref. For replacement, class_name is
+the new class and target_ref identifies the original object. Write the FLUX
+prompt as a visual instruction for the masked region. For each candidate, include
 a meaningful Gherkin statement and expected.class_change plus
 expected.annotation_rule. Do not claim transformed output labels are validated.
 

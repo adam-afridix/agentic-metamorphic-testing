@@ -11,6 +11,25 @@ mr_generation:
   selector:
     model: "qwen3:14b-q8_0"
     num_ctx: 8192
+  segmentation:
+    model: "shi-labs/oneformer_coco_dinat_large"
+    checkpoint_dir: "models/oneformer_coco_dinat_large"
+    device: "cuda:0"
+    instance_score_threshold: 0.5
+    target_box_iou_threshold: 0.5
+    target_box_iou_margin: 0.1
+    placement_padding_px: 4
+    insertion_surfaces:
+      pedestrian: [pavement-merged]
+      people: [pavement-merged]
+      bicycle: [road]
+      car: [road]
+      van: [road]
+      truck: [road]
+      tricycle: [road]
+      awning-tricycle: [road]
+      bus: [road]
+      motor: [road]
   ollama_host: "http://localhost:11434"
   timeout_s: 600
   # Dense test-dev frames can exceed 16K tokens before image tokens are added.
