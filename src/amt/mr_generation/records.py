@@ -55,6 +55,13 @@ class GenerationResult(ImageCandidateSet):
     candidate_models: dict[str, str] | None = None
 
 
+class SelectionDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    selected_candidate_id: str | None
+    reason: str = Field(min_length=1, max_length=600)
+
+
 CODE_OPS = {
     "horizontal_flip": set(),
     "vertical_flip": set(),

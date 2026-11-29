@@ -109,6 +109,26 @@ Requirements are listed in `requirements.txt`. Start Ollama before running.
 The pipeline checks the local model list before processing images and prints
 the `ollama pull` commands for any missing tags.
 
+### Select one MR per image
+
+```powershell
+ollama pull qwen3:14b-q8_0
+python main.py --select --iteration 1 --limit 1
+```
+
+Selection runs after ensemble generation. Qwen3 14B uses an 8K context with the
+scene description, compact annotation evidence, and the eligible candidates in
+a reproducibly shuffled order. Candidate labels are anonymized. The selector
+returns one label and a reason, or declines the entire pool.
+
+The candidate JSONL is checkpointed before selection. The separate
+`<candidate-output-stem>.selection-I1.jsonl` contains the decision, the original
+candidate index, and the selected MR with its `MR-<image-stem>-I<iteration>` ID.
+Re-running the same iteration retries failed decisions on the saved pool and
+skips completed decisions for identical pools. Use a new iteration to judge the
+same pools again. `--overwrite` regenerates the pools and replaces the decisions
+for the specified iteration. Selection prepares a candidate for later execution.
+
 ## MR selection (Hanzlah)
 
 Needs `sentence-transformers` and `faiss-cpu` (in `requirements.txt`; they download `all-MiniLM-L6-v2`, about 90 MB, on first use). The bandit and the simulated-reward demo need no LLM; only `--modes hybrid` needs Ollama.

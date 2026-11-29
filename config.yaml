@@ -8,6 +8,9 @@ mr_generation:
       - "qwen3:8b-q8_0"
       - "hf.co/bartowski/moonshotai_Kimi-Linear-48B-A3B-Instruct-GGUF:IQ2_S"
       - "hf.co/mradermacher/gemma-3-12b-it-text-only-GGUF:Q6_K"
+  selector:
+    model: "qwen3:14b-q8_0"
+    num_ctx: 8192
   ollama_host: "http://localhost:11434"
   timeout_s: 600
   # Dense test-dev frames can exceed 16K tokens before image tokens are added.

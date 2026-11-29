@@ -1,22 +1,80 @@
 #!/usr/bin/env python3
-"""Describe VisDrone test images, retrieve MR references, and generate candidates."""
+"""Generate VisDrone MR candidates and optionally select one per image."""
 
 from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import sys
+from contextlib import nullcontext
 from pathlib import Path
+from typing import TextIO
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from amt.mr_generation.ollama_generation import OllamaStages
 from amt.mr_generation.prompt_builder import image_context
-from amt.mr_generation.records import GenerationResult
-from amt.mr_generation.reference_documents import load_references
-from amt.mr_generation.visdrone_test_loader import iter_test_images
+from amt.mr_generation.records import GenerationResult, SelectionDecision
+from amt.mr_generation.reference_documents import MRReferences, load_references
+from amt.mr_generation.selection import build_selection_messages, prepare_candidates, selection_record
+from amt.mr_generation.visdrone_test_loader import TestImage, iter_test_images
+
+
+def read_completed(path: Path, statuses: set[str]) -> dict[str, dict]:
+    completed = {}
+    if path.exists():
+        with path.open(encoding="utf-8") as previous:
+            for line in previous:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if (isinstance(record, dict) and isinstance(record.get("status"), str)
+                        and record["status"] in statuses and isinstance(record.get("image_id"), str)):
+                    completed[record["image_id"]] = record
+    return completed
+
+
+def write_record(output: TextIO, record: dict) -> None:
+    output.write(json.dumps(record, ensure_ascii=False) + "\n")
+    output.flush()
+
+
+def pool_digest(record: dict) -> str:
+    canonical = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
+                  generators: list[OllamaStages], *, include_image: bool, ensemble: bool) -> GenerationResult:
+    context = image_context(image)
+    scene = None
+    encoded_image = None
+    if include_image:
+        encoded_image = base64.b64encode(image.image_path.read_bytes()).decode("ascii")
+        scene = analysis.describe_scene(image, context, encoded_image)
+        context = f"{context}\n\nVLM SCENE DESCRIPTION:\n{scene.model_dump_json()}"
+
+    selected_entries = analysis.retrieve_mrs(context, refs, encoded_image, release_model=ensemble)
+    candidates = []
+    candidate_models = {} if ensemble else None
+    for generator in generators:
+        proposals = generator.generate_candidates(
+            image, context, refs, selected_entries, single_candidate=ensemble, release_model=ensemble,
+        )
+        for candidate in proposals:
+            if candidate_models is not None:
+                candidate_id = str(len(candidates) + 1)
+                candidate = candidate.model_copy(update={"mr_id": candidate_id})
+                candidate_models[candidate_id] = generator.model
+            candidates.append(candidate)
+    return GenerationResult(
+        image_id=image.image_id, candidates=candidates, candidate_models=candidate_models,
+        scene_description=scene, retrieved_mr_ids=list(selected_entries),
+    )
 
 
 def main() -> int:
@@ -26,9 +84,11 @@ def main() -> int:
     parser.add_argument("--strategy", choices=("single", "ensemble"),
                         help="generate with one model or three independent models")
     parser.add_argument("--model", help="text-only Ollama model tag for single-model generation")
+    parser.add_argument("--select", action="store_true", help="select one MR from each three-model pool")
+    parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
     parser.add_argument("--limit", type=int, help="process at most this many new images")
     parser.add_argument("--output", type=Path, help="override the JSONL candidate output path")
-    parser.add_argument("--overwrite", action="store_true", help="replace the output file")
+    parser.add_argument("--overwrite", action="store_true", help="replace the candidate output and this iteration's selection output")
     args = parser.parse_args()
 
     import yaml
@@ -38,11 +98,16 @@ def main() -> int:
     ensemble = strategy == "ensemble"
     if ensemble and (args.mode != "vision" or args.model):
         parser.error("ensemble requires vision mode and uses the model list in config.yaml")
+    if args.select and not ensemble:
+        parser.error("--select requires the three-model ensemble")
+    if args.select and (args.iteration is None or args.iteration <= 0):
+        parser.error("--select requires a positive --iteration number")
     text_model = args.model or settings["model_modes"]["text"]["model"]
     vision_model = settings["model_modes"]["vision"]["model"]
     generation_settings = settings["ensemble"] if ensemble else settings
     dataset_root = PROJECT_ROOT / settings["dataset_root"]
     output_path = args.output or (PROJECT_ROOT / generation_settings["output_jsonl"])
+    selection_path = output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl") if args.select else None
     refs = load_references(PROJECT_ROOT)
     include_image = args.mode == "vision"
     generator_tags = generation_settings["models"] if ensemble else [text_model]
@@ -55,76 +120,88 @@ def main() -> int:
     try:
         analysis = OllamaStages(model=vision_model if include_image else text_model, **connection)
         generators = [OllamaStages(model=tag, **connection) for tag in generator_tags]
+        selector = None
+        if args.select:
+            selection_settings = settings["selector"]
+            selector = OllamaStages(model=selection_settings["model"],
+                                    **{**connection, "num_ctx": selection_settings["num_ctx"]})
     except ValueError as exc:
         parser.error(str(exc))
 
     if args.limit != 0:
         try:
-            analysis.check_models_available([analysis.model, *generator_tags])
+            required_models = [analysis.model, *generator_tags]
+            if selector is not None:
+                required_models.append(selector.model)
+            analysis.check_models_available(required_models)
         except RuntimeError as exc:
             print(exc, file=sys.stderr)
             return 1
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    existing: set[str] = set()
-    if output_path.exists() and not args.overwrite:
-        with output_path.open(encoding="utf-8") as previous:
-            for line in previous:
-                try:
-                    record = json.loads(line)
-                    if record.get("status") == "accepted":
-                        existing.add(record["image_id"])
-                except (ValueError, KeyError):
-                    continue
-
+    existing = {} if args.overwrite else read_completed(output_path, {"accepted"})
+    completed_selection = {}
+    if selection_path is not None and not args.overwrite:
+        completed_selection = read_completed(selection_path, {"selected", "no_selection"})
+    file_mode = "w" if args.overwrite else "a"
+    selection_file = selection_path.open(file_mode, encoding="utf-8") if selection_path else nullcontext()
     attempted = accepted = errors = skipped = 0
-    with output_path.open("w" if args.overwrite else "a", encoding="utf-8") as output:
+    selected = no_selection = 0
+    with selection_file as selection_output, output_path.open(file_mode, encoding="utf-8") as output:
         for image in iter_test_images(dataset_root):
-            if image.image_id in existing:
+            cached = existing.get(image.image_id)
+            previous_selection = completed_selection.get(image.image_id)
+            if cached is not None and (selector is None or (
+                previous_selection is not None and previous_selection.get("candidate_pool_sha256") == pool_digest(cached)
+            )):
                 skipped += 1
                 continue
             if args.limit is not None and attempted >= args.limit:
                 break
             attempted += 1
 
-            try:
-                context = image_context(image)
-                scene = None
-                encoded_image = None
-                if include_image:
-                    encoded_image = base64.b64encode(image.image_path.read_bytes()).decode("ascii")
-                    scene = analysis.describe_scene(image, context, encoded_image)
-                    context = f"{context}\n\nVLM SCENE DESCRIPTION:\n{scene.model_dump_json()}"
-
-                selected_entries = analysis.retrieve_mrs(context, refs, encoded_image, release_model=ensemble)
-                candidates = []
-                candidate_models = {} if ensemble else None
-                for generator in generators:
-                    proposals = generator.generate_candidates(
-                        image, context, refs, selected_entries,
-                        single_candidate=ensemble, release_model=ensemble,
-                    )
-                    for candidate in proposals:
-                        if candidate_models is not None:
-                            candidate_id = str(len(candidates) + 1)
-                            candidate = candidate.model_copy(update={"mr_id": candidate_id})
-                            candidate_models[candidate_id] = generator.model
-                        candidates.append(candidate)
-                result = GenerationResult(
-                    image_id=image.image_id, candidates=candidates, candidate_models=candidate_models,
-                    scene_description=scene, retrieved_mr_ids=list(selected_entries),
-                )
-                record = {"status": "accepted", **result.model_dump(exclude_none=True)}
+            generation_record = cached
+            if generation_record is None:
+                try:
+                    result = generate_pool(image, refs, analysis, generators, include_image=include_image,
+                                           ensemble=ensemble)
+                except (RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
+                    write_record(output, {"status": "error", "image_id": image.image_id,
+                                          "error_type": type(exc).__name__, "error": str(exc)})
+                    errors += 1
+                    continue
+                generation_record = {"status": "accepted", **result.model_dump(exclude_none=True)}
+                write_record(output, generation_record)
                 accepted += 1
-            except Exception as exc:  # Keep per-image generation errors in the output.
-                record = {"status": "error", "image_id": image.image_id,
-                          "error_type": type(exc).__name__, "error": str(exc)}
-                errors += 1
-            output.write(json.dumps(record, ensure_ascii=False) + "\n")
-            output.flush()
 
-    print({"attempted": attempted, "accepted": accepted, "errors": errors,
-           "skipped_existing": skipped, "output": str(output_path)})
+            if selector is None or selection_output is None:
+                continue
+            try:
+                if cached is not None:
+                    result = GenerationResult.model_validate({key: value for key, value in cached.items() if key != "status"})
+                if len(result.candidates) != 3 or len({mr.mr_id for mr in result.candidates}) != 3:
+                    raise ValueError("Selection needs exactly three proposals with distinct candidate IDs")
+                pool, ineligible = prepare_candidates(image, result.candidates, args.iteration)
+                if pool:
+                    messages = build_selection_messages(image, result.scene_description, pool)
+                    decision = selector.select_candidate(messages, list(pool))
+                else:
+                    decision = SelectionDecision(selected_candidate_id=None, reason="No candidate passed eligibility checks.")
+                record = selection_record(image, result, args.iteration, selector.model, pool, ineligible, decision)
+                selected += record["status"] == "selected"
+                no_selection += record["status"] == "no_selection"
+            except (RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
+                record = {"status": "error", "image_id": image.image_id, "iteration": args.iteration,
+                          "selector_model": selector.model, "error_type": type(exc).__name__, "error": str(exc)}
+                errors += 1
+            record["candidate_pool_sha256"] = pool_digest(generation_record)
+            write_record(selection_output, record)
+
+    summary = {"attempted": attempted, "accepted": accepted, "errors": errors,
+               "skipped_existing": skipped, "output": str(output_path)}
+    if selection_path is not None:
+        summary.update(selected=selected, no_selection=no_selection, selection_output=str(selection_path))
+    print(summary)
     return 0 if errors == 0 else 1
 
 

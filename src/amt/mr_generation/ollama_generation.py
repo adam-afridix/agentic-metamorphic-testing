@@ -12,7 +12,9 @@ from .prompt_builder import (
     build_retrieval_messages,
     build_scene_messages,
 )
-from .records import CandidateMR, ImageCandidateSet, SceneDescription, SingleCandidateProposal, validate_candidate
+from .records import (
+    CandidateMR, ImageCandidateSet, SceneDescription, SelectionDecision, SingleCandidateProposal, validate_candidate,
+)
 from .reference_documents import MRReferences
 from .visdrone_test_loader import TestImage
 
@@ -98,8 +100,23 @@ class OllamaStages:
             raise ValueError(f"Invalid MR candidates from {self.model}: {exc}") from exc
         return result.candidates
 
+    def select_candidate(self, messages: list[dict], candidate_ids: list[str]) -> SelectionDecision:
+        schema = SelectionDecision.model_json_schema()
+        schema["properties"]["selected_candidate_id"]["enum"] = [*candidate_ids, None]
+        response = self._chat(
+            messages, schema, encoded_image=None, temperature=0.0, stage="MR selection",
+            release_model=True, think=False,
+        )
+        try:
+            decision = SelectionDecision.model_validate_json(response)
+            if decision.selected_candidate_id is not None and decision.selected_candidate_id not in candidate_ids:
+                raise ValueError(f"Unknown candidate ID {decision.selected_candidate_id!r}")
+        except ValueError as exc:
+            raise ValueError(f"Invalid MR selection from {self.model}: {exc}") from exc
+        return decision
+
     def _chat(self, messages: list[dict], schema: dict, *, encoded_image: str | None,
-              temperature: float, stage: str, release_model: bool = False) -> str:
+              temperature: float, stage: str, release_model: bool = False, think: bool | None = None) -> str:
         if encoded_image is not None:
             messages[-1]["images"] = [encoded_image]
         body = {
@@ -111,6 +128,8 @@ class OllamaStages:
         }
         if release_model:
             body["keep_alive"] = 0
+        if think is not None:
+            body["think"] = think
         request = urllib.request.Request(
             f"{self.host}/api/chat", data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json"}, method="POST",
