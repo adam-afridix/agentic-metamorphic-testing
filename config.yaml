@@ -1,6 +1,13 @@
 mr_generation:
   dataset_root: "visdrone-dataset (kushagrapanfya)/versions/1/VisDrone2019-DET-test-dev"
-  output_jsonl: "outputs/mr_generation/test-dev/candidates.jsonl"
+  output_jsonl: "outputs/mr_generation/test-dev/text-candidates.jsonl"
+  strategy: ensemble
+  ensemble:
+    output_jsonl: "outputs/mr_generation/test-dev/qwen-kimi-gemma12b-candidates.jsonl"
+    models:
+      - "qwen3:8b-q8_0"
+      - "hf.co/bartowski/moonshotai_Kimi-Linear-48B-A3B-Instruct-GGUF:IQ2_S"
+      - "hf.co/mradermacher/gemma-3-12b-it-text-only-GGUF:Q6_K"
   ollama_host: "http://localhost:11434"
   timeout_s: 600
   # Dense test-dev frames can exceed 16K tokens before image tokens are added.

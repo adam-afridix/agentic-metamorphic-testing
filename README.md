@@ -51,18 +51,15 @@ Annotation lines are `x,y,w,h,score,category,truncation,occlusion`. Category 0 i
 ### Per-image candidate generation (current implementation stage)
 
 This entry point processes only the labeled `VisDrone2019-DET-test-dev` images,
-one at a time, and saves 3-5 validated MR candidates per image as JSONL. It only
+one at a time, and saves validated MR candidates per image as JSONL. It only
 generates candidates; it does not execute transformations, call FLUX, run YOLO,
 or perform bandit selection.
 
-The model adapters are separate and clearly named:
+`main.py` loads the dataset and references, loops over the images, and calls
+each stage in `ollama_generation.py`. The model and runtime settings come from
+`config.yaml`.
 
-- `ollama_qwen3_text.py`: uses `qwen3:8b` with annotation-derived image context;
-  this text-only model does not receive image pixels.
-- `ollama_qwen3_vl.py`: sends the image pixels to an Ollama Qwen3-VL model. The
-  configured tag is `qwen3-vl:8b-instruct` and must be pulled separately.
-
-In vision mode, each image goes through three Ollama requests. Qwen3-VL first
+In vision mode, Qwen3-VL first
 describes the image using the pixels and all YOLO labels in its annotation file.
 It then uses that description and the full catalog index to select four MR
 reference IDs. The code validates those IDs and passes the selected entries in
@@ -71,23 +68,46 @@ MR structure, and domain knowledge. The output record includes the validated
 candidates, the scene description, and the retrieved catalog IDs. Errors are
 recorded per image and can be retried on a later run.
 
+The default ensemble uses three text-only models through local Ollama:
+Qwen3 8B Q8_0, Kimi Linear 48B A3B Instruct IQ2_S, and a text-only Gemma 3
+12B Instruct Q6_K build. The runner calls them sequentially and asks Ollama to
+release the vision model after retrieval and each generator after its proposal.
+Each receives the same scene description, labels, and retrieved references as
+text and proposes one MR. Qwen3-VL receives image pixels in the scene
+description and retrieval steps.
+The output records the model responsible for each candidate. A failed proposal
+makes the image an error so accepted ensemble records always have three candidates.
+
 ```bash
 ollama pull qwen3-vl:8b-instruct
+ollama pull qwen3:8b-q8_0
+ollama pull hf.co/bartowski/moonshotai_Kimi-Linear-48B-A3B-Instruct-GGUF:IQ2_S
+ollama pull hf.co/mradermacher/gemma-3-12b-it-text-only-GGUF:Q6_K
 python main.py --limit 5
-python main.py
+python main.py --strategy single --model qwen3:8b-q8_0 --limit 5
 ```
 
 Use `--mode text` for annotation-only retrieval and generation. That mode skips
 the scene-description request and uses the locally installed `qwen3:8b` model.
 The original `scripts/generate_test_image_mrs.py` command also runs this workflow.
 
-Output defaults to `outputs/mr_generation/test-dev/candidates.jsonl`. Successful
-image IDs are skipped on subsequent runs; use `--overwrite` to start a fresh
-output file. `--model` overrides the model tag for the selected mode.
+Set `OLLAMA_NO_CLOUD=1` in the environment that launches the Ollama server
+and restart the server to disable Ollama's cloud features. Inference uses
+the local service and requires no provider keys.
 
-Requirements are already listed in `requirements.txt`. Start Ollama and ensure
-the requested model tag is available with `ollama list` before running. The
-vision mode additionally requires `qwen3-vl:8b-instruct` to be installed.
+Kimi Linear's IQ2_S weights are about 14 GB. A live run is needed to measure
+peak VRAM at 32K context on the target GPU. If Ollama reports an unsupported
+quantized KV cache for Kimi Linear, use its default `f16` cache setting.
+
+Ensemble output defaults to `outputs/mr_generation/test-dev/qwen-kimi-gemma12b-candidates.jsonl`.
+Single-model mode uses one text LLM, keeps its 3-5 candidate range, and writes
+`text-candidates.jsonl` in the same directory. Successful image IDs are skipped
+on subsequent runs. Use `--overwrite` to start a fresh output file. `--model`
+selects single-model mode and overrides its text generator tag.
+
+Requirements are listed in `requirements.txt`. Start Ollama before running.
+The pipeline checks the local model list before processing images and prints
+the `ollama pull` commands for any missing tags.
 
 ## MR selection (Hanzlah)
 

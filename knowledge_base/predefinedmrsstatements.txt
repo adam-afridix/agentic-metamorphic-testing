@@ -563,7 +563,7 @@ It must not directly approve an unvalidated transformation as a valid MR.
 The MR-01 through MR-24 labels identify entries in this catalog. Use them as
 source references when recording provenance. In the LLM response, `mr_id` is
 the candidate's position in the list as a string, starting at "1" and ending
-at the number of candidates (3 to 5). The selector assigns the persistent MR
+at the number of candidates requested in that response. The selector assigns the persistent MR
 ID after selection using the test image filename stem and iteration number.
 Every generated MR must provide its preconditions and expected output relation
 and pass deterministic schema and annotation validation before execution.

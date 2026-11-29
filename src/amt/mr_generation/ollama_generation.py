@@ -1,9 +1,9 @@
-"""Run scene description, catalog retrieval, and candidate generation through Ollama."""
+"""Individual Ollama stages for VisDrone MR generation."""
 
-import base64
 import json
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 from .prompt_builder import (
     OUTPUT_SCHEMA,
@@ -11,66 +11,113 @@ from .prompt_builder import (
     build_messages,
     build_retrieval_messages,
     build_scene_messages,
-    image_context,
 )
-from .records import GenerationResult, ImageCandidateSet, SceneDescription, validate_candidate
+from .records import CandidateMR, ImageCandidateSet, SceneDescription, SingleCandidateProposal, validate_candidate
 from .reference_documents import MRReferences
 from .visdrone_test_loader import TestImage
 
 
-def generate_with_ollama(image: TestImage, refs: MRReferences, *, host: str, model: str,
-                         timeout_s: int, num_ctx: int, include_image: bool) -> GenerationResult:
-    context = image_context(image)
-    encoded_image = base64.b64encode(image.image_path.read_bytes()).decode("ascii") if include_image else None
+class OllamaStages:
+    def __init__(self, *, host: str, model: str, timeout_s: int, num_ctx: int):
+        endpoint = urlsplit(host)
+        if endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("Configure a loopback Ollama address for local inference")
+        tag = model.rpartition(":")[2].lower()
+        if tag == "cloud" or tag.endswith("-cloud"):
+            raise ValueError(f"Configure a local Ollama model instead of {model}")
+        self.host = host.rstrip("/")
+        self.model = model
+        self.timeout_s = timeout_s
+        self.num_ctx = num_ctx
 
-    def chat(messages: list[dict], schema: dict, *, temperature: float, stage: str) -> str:
-        if encoded_image is not None:
-            messages[-1]["images"] = [encoded_image]
-        body = {
-            "model": model,
-            "messages": messages,
-            "stream": False,
-            "format": schema,
-            "options": {"temperature": temperature, "num_ctx": num_ctx},
-        }
-        request = urllib.request.Request(
-            f"{host}/api/chat", data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json"}, method="POST",
+    def check_models_available(self, models: list[str]) -> None:
+        """Check the local model registry before starting a dataset run."""
+        try:
+            with urllib.request.urlopen(f"{self.host}/api/tags", timeout=min(self.timeout_s, 10)) as response:
+                payload = json.load(response)
+            available = {
+                self._normalize_model_tag(entry["model"] if "model" in entry else entry["name"])
+                for entry in payload["models"]
+            }
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise RuntimeError(f"Cannot reach local Ollama at {self.host}: {exc}") from exc
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise RuntimeError(f"Invalid model list from local Ollama at {self.host}") from exc
+
+        missing = [model for model in dict.fromkeys(models) if self._normalize_model_tag(model) not in available]
+        if missing:
+            commands = "\n".join(f"  ollama pull {model}" for model in missing)
+            raise RuntimeError(f"Missing local Ollama models. Pull them before running:\n{commands}")
+
+    @staticmethod
+    def _normalize_model_tag(model: str) -> str:
+        tag = model if ":" in model.rsplit("/", 1)[-1] else f"{model}:latest"
+        return tag.casefold()
+
+    def describe_scene(self, image: TestImage, context: str, encoded_image: str) -> SceneDescription:
+        response = self._chat(
+            build_scene_messages(context), SCENE_SCHEMA, encoded_image=encoded_image,
+            temperature=0.0, stage="scene description",
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout_s) as response:
-                payload = json.loads(response.read())
-        except (urllib.error.URLError, TimeoutError) as exc:
-            raise RuntimeError(f"Ollama {stage} request failed: {exc}") from exc
-        return payload.get("message", {}).get("content", "")
-
-    scene = None
-    if include_image:
-        scene_response = chat(build_scene_messages(context), SCENE_SCHEMA,
-                              temperature=0.0, stage="scene description")
-        try:
-            scene = SceneDescription.model_validate_json(scene_response)
+            scene = SceneDescription.model_validate_json(response)
         except ValueError as exc:
             raise ValueError(f"Invalid scene description for {image.image_id}: {exc}") from exc
         if scene.image_id != image.image_id:
             raise ValueError(f"Scene described image_id {scene.image_id!r}, expected {image.image_id!r}")
-        context = f"{context}\n\nVLM SCENE DESCRIPTION:\n{scene.model_dump_json()}"
+        return scene
 
-    selection = chat(build_retrieval_messages(context, refs), refs.predefined.selection_schema(),
-                     temperature=0.0, stage="MR retrieval")
-    try:
-        selected_entries = refs.predefined.resolve_selection(json.loads(selection))
-    except json.JSONDecodeError as exc:
-        raise ValueError("Ollama MR retrieval returned invalid JSON") from exc
+    def retrieve_mrs(self, context: str, refs: MRReferences, encoded_image: str | None, *,
+                     release_model: bool = False) -> dict[str, str]:
+        selection = self._chat(
+            build_retrieval_messages(context, refs), refs.predefined.selection_schema(),
+            encoded_image=encoded_image, temperature=0.0, stage="MR retrieval", release_model=release_model,
+        )
+        try:
+            return refs.predefined.resolve_selection(json.loads(selection))
+        except json.JSONDecodeError as exc:
+            raise ValueError("Ollama MR retrieval returned invalid JSON") from exc
 
-    examples = "\n\n".join(selected_entries.values())
-    result = ImageCandidateSet.model_validate_json(
-        chat(build_messages(image, context, refs, examples), OUTPUT_SCHEMA,
-             temperature=0.4, stage="MR generation")
-    )
-    if result.image_id != image.image_id:
-        raise ValueError(f"Model returned image_id {result.image_id!r}, expected {image.image_id!r}")
-    for candidate in result.candidates:
-        validate_candidate(candidate, image_width=image.width, image_height=image.height)
-    return GenerationResult(image_id=result.image_id, candidates=result.candidates,
-                            scene_description=scene, retrieved_mr_ids=list(selected_entries))
+    def generate_candidates(self, image: TestImage, context: str, refs: MRReferences,
+                            selected_entries: dict[str, str], *,
+                            single_candidate: bool = False, release_model: bool = False) -> list[CandidateMR]:
+        examples = "\n\n".join(selected_entries.values())
+        response_type = SingleCandidateProposal if single_candidate else ImageCandidateSet
+        response = self._chat(
+            build_messages(image, context, refs, examples, single_candidate=single_candidate),
+            SingleCandidateProposal.model_json_schema() if single_candidate else OUTPUT_SCHEMA,
+            encoded_image=None, temperature=0.4, stage="MR generation", release_model=release_model,
+        )
+        try:
+            result = response_type.model_validate_json(response)
+            if result.image_id != image.image_id:
+                raise ValueError(f"Returned image_id {result.image_id!r}, expected {image.image_id!r}")
+            for candidate in result.candidates:
+                validate_candidate(candidate, image_width=image.width, image_height=image.height)
+        except ValueError as exc:
+            raise ValueError(f"Invalid MR candidates from {self.model}: {exc}") from exc
+        return result.candidates
+
+    def _chat(self, messages: list[dict], schema: dict, *, encoded_image: str | None,
+              temperature: float, stage: str, release_model: bool = False) -> str:
+        if encoded_image is not None:
+            messages[-1]["images"] = [encoded_image]
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "stream": False,
+            "format": schema,
+            "options": {"temperature": temperature, "num_ctx": self.num_ctx},
+        }
+        if release_model:
+            body["keep_alive"] = 0
+        request = urllib.request.Request(
+            f"{self.host}/api/chat", data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+                payload = json.loads(response.read())
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise RuntimeError(f"Ollama {stage} request failed for {self.model}: {exc}") from exc
+        return payload.get("message", {}).get("content", "")

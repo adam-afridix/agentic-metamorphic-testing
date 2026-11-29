@@ -43,9 +43,16 @@ class ImageCandidateSet(BaseModel):
     candidates: list[CandidateMR] = Field(min_length=3, max_length=5)
 
 
+class SingleCandidateProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    image_id: str
+    candidates: list[CandidateMR] = Field(min_length=1, max_length=1)
+
+
 class GenerationResult(ImageCandidateSet):
     scene_description: SceneDescription | None = None
     retrieved_mr_ids: list[str]
+    candidate_models: dict[str, str] | None = None
 
 
 CODE_OPS = {

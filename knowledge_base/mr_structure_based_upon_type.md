@@ -23,7 +23,7 @@ expected:
   annotation_rule: "horizontal_flip_xyxy"
 ```
 
-In the LLM response, `mr_id` is a temporary candidate number encoded as a string. Return 3 to 5 candidates for the test image and number them consecutively in list order starting at `"1"`. For example, a three-candidate response uses `"1"`, `"2"`, and `"3"`. Start again at `"1"` in every response. The temporary number is the only MR identifier the LLM assigns.
+In the LLM response, `mr_id` is a temporary candidate number encoded as a string. Follow the candidate count in the current request. In single-model mode, return 3 to 5 candidates and number them in order from `"1"`. In ensemble mode, each model returns one candidate with `mr_id: "1"`; the runner numbers the combined pool in order and records which model supplied each candidate. The temporary number is the only MR identifier the LLM assigns.
 
 After selection, the selector assigns the selected MR a persistent `mr_id` in the form `MR-<test_image_stem>-I<iteration>`, using the input test image's filename without its extension and the pipeline's iteration number. For example, selecting an MR for `frame_0007.jpg` at iteration 12 gives `MR-frame_0007-I12`. The selection record can retain the original number as `candidate_index` to trace the selected MR to the generation response.
 

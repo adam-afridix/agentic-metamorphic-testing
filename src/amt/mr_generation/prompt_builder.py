@@ -38,7 +38,7 @@ stages. If evidence is ambiguous, say so explicitly."""
 SYSTEM_PROMPT = """You generate metamorphic-relation (MR) candidates for object detection.
 Use the supplied reference documents as the authority for MR structure, allowed
 types, VisDrone terminology, and annotation semantics. Return only JSON matching
-the supplied JSON schema, with exactly 3 to 5 distinct candidates.
+the supplied JSON schema and follow the candidate count in the current request.
 Assign temporary mr_id strings in list order, starting at "1" in each response.
 Use the scene description to focus on relevant scene conditions. Treat it as
 supporting context and check image-specific claims against the pixels or labels.
@@ -114,7 +114,13 @@ Return JSON with only mr_ids, containing the four IDs from the catalog."""
     ]
 
 
-def build_messages(image: TestImage, context: str, refs: MRReferences, examples: str) -> list[dict]:
+def build_messages(image: TestImage, context: str, refs: MRReferences, examples: str, *,
+                   single_candidate: bool = False) -> list[dict]:
+    candidate_request = (
+        'Return exactly one candidate with mr_id "1". This request supplies one proposal '
+        'to a three-model pool. Focus on the most useful, feasible test for this image.'
+        if single_candidate else 'Return 3-5 distinct candidates for this image.'
+    )
     user = f"""REFERENCE: MR structure (follow this output contract):
 {refs.structure}
 
@@ -129,8 +135,9 @@ REFERENCE: VisDrone/object-detection knowledge:
 
 {context}
 
-Generate 3-5 distinct candidate MRs for image_id={image.image_id}. Return JSON
-matching this schema; do not execute any transformation."""
+Generate candidate MRs for image_id={image.image_id}.
+{candidate_request}
+Return JSON matching this schema; do not execute any transformation."""
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user},
