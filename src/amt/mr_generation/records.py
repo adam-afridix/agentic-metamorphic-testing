@@ -79,6 +79,16 @@ CODE_OPS = {
 }
 
 
+def validate_integer_parameter(parameters: dict, key: str) -> None:
+    value = parameters[key]
+    try:
+        integer = int(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError(f"{key} must be an integer") from exc
+    if isinstance(value, bool) or (not isinstance(value, str) and integer != value):
+        raise ValueError(f"{key} must be an integer")
+
+
 def validate_candidate(mr: CandidateMR, *, image_width: int | None = None,
                        image_height: int | None = None) -> None:
     """Reject unsupported operations and parameter keys before saving."""
@@ -92,11 +102,15 @@ def validate_candidate(mr: CandidateMR, *, image_width: int | None = None,
         missing = CODE_OPS[op] - set(p)
         if extra or missing:
             raise ValueError(f"{op}: extra={sorted(extra)}, missing={sorted(missing)}")
+        integer_fields = CODE_OPS[op] - {"factor", "standard_deviation", "angle_degrees",
+                                         "border_policy", "partial_box_policy"}
+        for key in sorted(integer_fields):
+            validate_integer_parameter(p, key)
         if op == "rotate" and p["angle_degrees"] not in {-10, -5, 5, 10}:
             raise ValueError("rotate angle must be one of -10, -5, 5, 10 degrees")
         if op in {"brightness", "contrast", "saturation"} and not 0.7 <= float(p["factor"]) <= 1.3:
             raise ValueError(f"{op} factor must be between 0.7 and 1.3")
-        if op == "gaussian_blur" and p["kernel_size"] not in {3, 5, 7, 9}:
+        if op == "gaussian_blur" and int(p["kernel_size"]) not in {3, 5, 7, 9}:
             raise ValueError("gaussian_blur kernel_size must be 3, 5, 7, or 9")
         if op == "gaussian_noise" and not 1 <= float(p["standard_deviation"]) <= 15:
             raise ValueError("gaussian_noise standard_deviation must be between 1 and 15")

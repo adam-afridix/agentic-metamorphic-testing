@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate and select VisDrone MRs, with optional OneFormer masks and FLUX edits."""
+"""Generate and select VisDrone MRs, and optionally execute code or FLUX edits."""
 
 from __future__ import annotations
 
@@ -66,9 +66,14 @@ def flux_input_digest(image: TestImage, mr: dict, mask_path: Path, settings: dic
                         "mr": mr, "settings": settings})
 
 
-def flux_is_current(record: dict | None, digest: str | None) -> bool:
+def code_input_digest(image: TestImage, mr: dict, settings: dict) -> str:
+    return pool_digest({"source_sha256": hashlib.sha256(image.image_path.read_bytes()).hexdigest(),
+                        "instances": image.instances, "mr": mr, "settings": settings})
+
+
+def artifacts_are_current(record: dict | None, digest: str | None, *path_fields: str) -> bool:
     return (digest is not None and record is not None and record.get("input_sha256") == digest
-            and isinstance(record.get("image_path"), str) and Path(record["image_path"]).is_file())
+            and all(isinstance(record.get(field), str) and Path(record[field]).is_file() for field in path_fields))
 
 
 def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
@@ -108,6 +113,7 @@ def main() -> int:
                         help="generate with one model or three independent models")
     parser.add_argument("--model", help="text-only Ollama model tag for single-model generation")
     parser.add_argument("--select", action="store_true", help="select one MR from each three-model pool")
+    parser.add_argument("--execute-code", action="store_true", help="execute selected code_image MRs on the CPU")
     parser.add_argument("--segment", action="store_true", help="prepare OneFormer masks for selected FLUX edits")
     parser.add_argument("--flux", action="store_true", help="apply FLUX Fill to ready masks for selected edits")
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
@@ -128,6 +134,8 @@ def main() -> int:
         parser.error("--select requires the three-model ensemble")
     if args.select and (args.iteration is None or args.iteration <= 0):
         parser.error("--select requires a positive --iteration number")
+    if args.execute_code and not args.select:
+        parser.error("--execute-code requires --select and a positive --iteration")
     if args.segment and not args.select:
         parser.error("--segment requires --select and a positive --iteration")
     if args.flux and not args.segment:
@@ -138,6 +146,20 @@ def main() -> int:
     dataset_root = PROJECT_ROOT / settings["dataset_root"]
     output_path = args.output or (PROJECT_ROOT / generation_settings["output_jsonl"])
     selection_path = output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl") if args.select else None
+    code_path = None
+    completed_code = {}
+    if args.execute_code:
+        from amt.mr_generation.code_image_edit import execute_code_image
+
+        code_settings = settings["code_image"]
+        if type(code_settings["seed"]) is not int or code_settings["seed"] < 0:
+            parser.error("code_image.seed must be a nonnegative integer")
+        if type(code_settings["max_output_pixels"]) is not int or code_settings["max_output_pixels"] <= 0:
+            parser.error("code_image.max_output_pixels must be a positive integer")
+        code_path = selection_path.with_suffix(".code.jsonl")
+        code_directory = selection_path.with_suffix(".code-edits").resolve()
+        if not args.overwrite:
+            completed_code = read_completed(code_path, {"executed"})
     segmentation_path = None
     mask_directory = None
     segmenter = None
@@ -187,7 +209,8 @@ def main() -> int:
         parser.error(str(exc))
 
     models_checked = False
-    if args.limit != 0 and segmenter is None:
+    execution_enabled = args.execute_code or args.segment
+    if args.limit != 0 and not execution_enabled:
         try:
             required_models = [analysis.model, *generator_tags]
             if selector is not None:
@@ -205,14 +228,16 @@ def main() -> int:
         completed_selection = read_completed(selection_path, {"selected", "no_selection"})
     file_mode = "w" if args.overwrite else "a"
     selection_file = selection_path.open(file_mode, encoding="utf-8") if selection_path else nullcontext()
+    code_file = code_path.open(file_mode, encoding="utf-8") if code_path else nullcontext()
     segmentation_file = segmentation_path.open(file_mode, encoding="utf-8") if segmentation_path else nullcontext()
     flux_file = flux_path.open(file_mode, encoding="utf-8") if flux_path else nullcontext()
     attempted = accepted = errors = skipped = 0
     selected = no_selection = 0
+    code_executed = code_needs_review = 0
     masks_ready = masks_need_review = 0
     flux_edited = flux_needs_review = 0
-    with (ExitStack() as cleanup, selection_file as selection_output, segmentation_file as segmentation_output,
-          flux_file as flux_output,
+    with (ExitStack() as cleanup, selection_file as selection_output, code_file as code_output,
+          segmentation_file as segmentation_output, flux_file as flux_output,
           output_path.open(file_mode, encoding="utf-8") as output):
         if flux_editor is not None:
             cleanup.callback(flux_editor.release)
@@ -222,6 +247,15 @@ def main() -> int:
             selection_is_current = (cached is not None and previous_selection is not None
                                     and previous_selection.get("candidate_pool_sha256") == pool_digest(cached))
             previous_mr = (previous_selection.get("selected_mr") or {}) if selection_is_current else {}
+            code_digest = None
+            code_pending = args.execute_code and previous_mr.get("type") == "code_image"
+            if code_pending:
+                try:
+                    code_digest = code_input_digest(image, previous_mr, code_settings)
+                except OSError:
+                    pass  # The execution stage records unreadable inputs per image.
+                code_pending = not artifacts_are_current(completed_code.get(image.image_id), code_digest,
+                                                        "image_path", "label_path")
             previous_mask = completed_masks.get(image.image_id)
             needs_mask = segmenter is not None and previous_mr.get("type") == "flux_masked_edit"
             mask_current = needs_mask and mask_is_current(image, previous_mr, segmentation_settings, previous_mask)
@@ -233,9 +267,9 @@ def main() -> int:
                     flux_digest = flux_input_digest(image, previous_mr, Path(previous_mask["mask_path"]), flux_settings)
                 except OSError:
                     pass  # Report unreadable inputs through the normal per-image error path below.
-                flux_pending = not flux_is_current(completed_edits.get(image.image_id), flux_digest)
+                flux_pending = not artifacts_are_current(completed_edits.get(image.image_id), flux_digest, "image_path")
             if cached is not None and (selector is None or (
-                selection_is_current and not mask_pending and not flux_pending
+                selection_is_current and not code_pending and not mask_pending and not flux_pending
             )):
                 skipped += 1
                 continue
@@ -243,7 +277,7 @@ def main() -> int:
                 break
             if flux_editor is not None and (not selection_is_current or mask_pending):
                 flux_editor.release()
-            if segmenter is not None and not selection_is_current and not models_checked:
+            if execution_enabled and not selection_is_current and not models_checked:
                 try:
                     analysis.check_models_available([analysis.model, *generator_tags, selector.model])
                 except RuntimeError as exc:
@@ -293,6 +327,27 @@ def main() -> int:
                 write_record(selection_output, record)
 
             mr = record.get("selected_mr") or {}
+            if args.execute_code and mr.get("type") == "code_image":
+                expected_id = f"MR-{image.image_path.stem}-I{args.iteration}"
+                code_record = {
+                    "image_id": image.image_id, "mr_id": mr.get("mr_id"), "iteration": args.iteration,
+                    "source_path": str(image.image_path), "parameters": mr.get("parameters"),
+                    "expected": mr.get("expected"), "settings": code_settings,
+                }
+                try:
+                    if mr.get("mr_id") != expected_id:
+                        raise ValueError("Selected MR ID does not match the image and iteration")
+                    code_digest = code_digest or code_input_digest(image, mr, code_settings)
+                    code_record["input_sha256"] = code_digest
+                    code_output_path = (code_directory / expected_id / f"{code_digest[:16]}.png")
+                    code_record.update(execute_code_image(image, mr, code_settings, code_digest, code_output_path))
+                    code_executed += 1
+                    code_needs_review += code_record["review_status"] == "pending"
+                except (RuntimeError, OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+                    code_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
+                    errors += 1
+                write_record(code_output, code_record)
+                continue
             if segmenter is None or mr.get("type") != "flux_masked_edit":
                 continue
             if mask_current:
@@ -326,7 +381,7 @@ def main() -> int:
             try:
                 mask_path = Path(segmentation_record["mask_path"])
                 flux_digest = flux_digest or flux_input_digest(image, mr, mask_path, flux_settings)
-                if flux_is_current(completed_edits.get(image.image_id), flux_digest):
+                if artifacts_are_current(completed_edits.get(image.image_id), flux_digest, "image_path"):
                     continue
                 edit_record["input_sha256"] = flux_digest
                 edit_path = flux_directory / mr["mr_id"] / f"{flux_digest[:16]}.png"
@@ -346,6 +401,8 @@ def main() -> int:
                "skipped_existing": skipped, "output": str(output_path)}
     if selection_path is not None:
         summary.update(selected=selected, no_selection=no_selection, selection_output=str(selection_path))
+    if code_path is not None:
+        summary.update(code_executed=code_executed, code_needs_review=code_needs_review, code_output=str(code_path))
     if segmentation_path is not None:
         summary.update(masks_ready=masks_ready, masks_need_review=masks_need_review,
                        segmentation_output=str(segmentation_path))

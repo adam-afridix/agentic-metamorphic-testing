@@ -11,6 +11,9 @@ mr_generation:
   selector:
     model: "qwen3:14b-q8_0"
     num_ctx: 8192
+  code_image:
+    seed: 0
+    max_output_pixels: 16777216
   segmentation:
     model: "shi-labs/oneformer_coco_dinat_large"
     checkpoint_dir: "models/oneformer_coco_dinat_large"

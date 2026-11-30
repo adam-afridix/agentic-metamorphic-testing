@@ -186,6 +186,25 @@ Successful edits can be reused when the source, mask, MR, and settings match.
 An edited image has review pending until the requested change and its
 follow-up annotations are verified.
 
+### Execute code-based MRs
+
+```bash
+python main.py --select --execute-code --iteration 1 --limit 1
+```
+
+The runner applies selected `code_image` operations on the CPU. Flips, resize,
+crop, rotation, and translation update the YOLO boxes with the image geometry.
+Brightness, contrast, saturation, grayscale, blur, noise, and JPEG compression
+preserve the labels. Gaussian noise uses a reproducible per-input seed. A saved
+selection can be executed without running the LLMs again.
+
+The output PNG and YOLO label file share a stem under the MR ID in the adjacent
+`.code-edits` directory. The `.code.jsonl` log records both paths, the realized
+annotation changes, and any review reasons. Review clipped objects whose labels
+were excluded by the crop policy and images with reflected or replicated
+borders before using them for detector scoring. Successful runs are reused when
+the inputs and settings match and both files exist.
+
 ## MR selection (Hanzlah)
 
 Needs `sentence-transformers` and `faiss-cpu` (in `requirements.txt`; they download `all-MiniLM-L6-v2`, about 90 MB, on first use). The bandit and the simulated-reward demo need no LLM; only `--modes hybrid` needs Ollama.
