@@ -160,6 +160,32 @@ The adjacent `.masks` directory contains original-size PNGs named after the fina
 MR IDs. White pixels mark editable areas. The selected MR retains the FLUX text
 prompt. Existing selection records can be reused to prepare missing masks.
 
+### Apply FLUX Fill to a prepared mask
+
+Use the local Diffusers snapshot of `black-forest-labs/FLUX.1-Fill-dev` at
+`models/FLUX.1-Fill-dev` with a CUDA PyTorch environment. Install the optional
+inference dependencies when the checkpoint is ready.
+
+```bash
+python -m pip install "diffusers==0.36.0" "accelerate>=1.4,<2" "bitsandbytes>=0.48,<1" sentencepiece
+python main.py --select --segment --flux --iteration 1 --limit 1
+```
+
+`--flux` reuses saved selections and ready OneFormer masks. The runtime loads
+the files locally and uses the selected MR's prompt. It uses 8-bit weights for
+the transformer and T5 encoder by default, offloads the other pipeline
+components, and releases the pipeline when upstream models need the GPU.
+Change `mr_generation.flux.quantization_bits` to `4` for an NF4 run. The
+`.flux.jsonl` records the settings and the peak VRAM reserved by PyTorch during
+loading and inference.
+
+Ready masks keep their original image coordinates. FLUX edits a crop around the
+mask at native pixel scale, then only the masked pixels are composited into the
+full-size PNG. Outputs go in the adjacent `.edits` directory under the MR ID.
+Successful edits can be reused when the source, mask, MR, and settings match.
+An edited image has review pending until the requested change and its
+follow-up annotations are verified.
+
 ## MR selection (Hanzlah)
 
 Needs `sentence-transformers` and `faiss-cpu` (in `requirements.txt`; they download `all-MiniLM-L6-v2`, about 90 MB, on first use). The bandit and the simulated-reward demo need no LLM; only `--modes hybrid` needs Ollama.

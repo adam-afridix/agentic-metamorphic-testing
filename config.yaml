@@ -30,6 +30,18 @@ mr_generation:
       awning-tricycle: [road]
       bus: [road]
       motor: [road]
+  flux:
+    model: "black-forest-labs/FLUX.1-Fill-dev"
+    checkpoint_dir: "models/FLUX.1-Fill-dev"
+    device: "cuda:0"
+    quantization_bits: 8
+    context_padding_px: 96
+    min_crop_side_px: 512
+    max_crop_side_px: 1024
+    guidance_scale: 30.0
+    num_inference_steps: 50
+    max_sequence_length: 512
+    seed: 0
   ollama_host: "http://localhost:11434"
   timeout_s: 600
   # Dense test-dev frames can exceed 16K tokens before image tokens are added.
