@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate and select VisDrone MRs, and optionally execute code or FLUX edits."""
+"""Generate and select VisDrone MRs, and optionally execute the selected image edits."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def flux_input_digest(image: TestImage, mr: dict, mask_path: Path, settings: dic
                         "mr": mr, "settings": settings})
 
 
-def code_input_digest(image: TestImage, mr: dict, settings: dict) -> str:
+def image_edit_input_digest(image: TestImage, mr: dict, settings: dict) -> str:
     return pool_digest({"source_sha256": hashlib.sha256(image.image_path.read_bytes()).hexdigest(),
                         "instances": image.instances, "mr": mr, "settings": settings})
 
@@ -74,6 +74,90 @@ def code_input_digest(image: TestImage, mr: dict, settings: dict) -> str:
 def artifacts_are_current(record: dict | None, digest: str | None, *path_fields: str) -> bool:
     return (digest is not None and record is not None and record.get("input_sha256") == digest
             and all(isinstance(record.get(field), str) and Path(record[field]).is_file() for field in path_fields))
+
+
+def validate_saved_scenarios(dataset_root: Path, selection_path: Path, settings: dict, *,
+                             iteration: int, limit: int | None, overwrite: bool) -> int:
+    from amt.mr_generation.scenario_alignment import encode_image, mask_bounds_normalized, scenario_messages
+
+    configuration = settings["scenario_alignment"]
+    edge = configuration["max_image_edge_px"]
+    if type(edge) is not int or edge <= 0:
+        raise ValueError("scenario_alignment.max_image_edge_px must be a positive integer")
+    validator = OllamaStages(host=settings["ollama_host"], timeout_s=settings["timeout_s"],
+                             model=configuration["model"], num_ctx=configuration["num_ctx"])
+    if not selection_path.is_file():
+        raise FileNotFoundError(f"No saved selection file at {selection_path}")
+    selections = read_completed(selection_path, {"selected", "no_selection"})
+    edits = {
+        "code_image": read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"}),
+        "flux_masked_edit": read_completed(selection_path.with_suffix(".flux.jsonl"), {"edited"}),
+    }
+    if "instruct" in settings:
+        edits["instruct_edit"] = read_completed(selection_path.with_suffix(".instruct.jsonl"), {"edited"})
+    path = selection_path.with_suffix(".scenario-alignment.jsonl")
+    previous = {} if overwrite else read_completed(path, {"pass", "fail", "needs_review"})
+    counts = dict.fromkeys(("pass", "fail", "needs_review", "error", "cached", "missing_or_stale_edit"), 0)
+    attempted = 0
+    with path.open("w" if overwrite else "a", encoding="utf-8") as output:
+        for image in iter_test_images(dataset_root):
+            if limit is not None and attempted >= limit:
+                break
+            selection = selections.get(image.image_id, {})
+            mr = selection.get("selected_mr") or {}
+            mr_type = mr.get("type")
+            if mr_type not in edits:
+                continue
+            edit = edits[mr_type].get(image.image_id)
+            if edit is None or edit.get("mr_id") != mr["mr_id"]:
+                counts["missing_or_stale_edit"] += 1
+                continue
+            record = {"image_id": image.image_id, "mr_id": mr["mr_id"], "iteration": iteration,
+                      "source_path": str(image.image_path), "follow_up_path": edit.get("image_path"),
+                      "model": validator.model, "settings": configuration}
+            try:
+                mask_bounds = None
+                if mr_type == "flux_masked_edit":
+                    mask = Path(edit["mask_path"])
+                    if not mask.is_file():
+                        counts["missing_or_stale_edit"] += 1
+                        continue
+                    edit_digest = flux_input_digest(image, mr, mask, settings["flux"])
+                else:
+                    edit_settings = settings["code_image" if mr_type == "code_image" else "instruct"]
+                    edit_digest = image_edit_input_digest(image, mr, edit_settings)
+                fields = ("image_path", "label_path") if mr_type == "code_image" else ("image_path",)
+                if not artifacts_are_current(edit, edit_digest, *fields):
+                    counts["missing_or_stale_edit"] += 1
+                    continue
+                if mr_type == "flux_masked_edit":
+                    mask_bounds = mask_bounds_normalized(mask, (image.width, image.height))
+                follow_up = Path(edit["image_path"])
+                messages = scenario_messages(mr, mask_bounds)
+                digest = pool_digest({"edit_input_sha256": edit_digest,
+                                      "follow_up_sha256": hashlib.sha256(follow_up.read_bytes()).hexdigest(),
+                                      "messages": messages, "settings": configuration})
+                if previous.get(image.image_id, {}).get("input_sha256") == digest:
+                    counts["cached"] += 1
+                    continue
+                record["input_sha256"] = digest
+                decision = validator.assess_scenario_alignment(
+                    messages, source_image=encode_image(image.image_path, edge),
+                    follow_up_image=encode_image(follow_up, edge),
+                )
+                record.update(status=decision.scenario_alignment, **decision.model_dump())
+            except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+                record.update(status="error", error_type=type(exc).__name__, reason=str(exc))
+                # A service failure affects subsequent pairs too. Leave those pairs for a retry.
+                if isinstance(exc, RuntimeError):
+                    counts["error"] += 1
+                    write_record(output, record)
+                    break
+            counts[record["status"]] += 1
+            attempted += 1
+            write_record(output, record)
+    print({"scenario_alignment": counts, "output": str(path)})
+    return 1 if counts["error"] else 0
 
 
 def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
@@ -116,6 +200,7 @@ def main() -> int:
     parser.add_argument("--execute-code", action="store_true", help="execute selected code_image MRs on the CPU")
     parser.add_argument("--segment", action="store_true", help="prepare OneFormer masks for selected FLUX edits")
     parser.add_argument("--flux", action="store_true", help="apply FLUX Fill to ready masks for selected edits")
+    parser.add_argument("--validate-scenario", action="store_true", help="check scene alignment of saved follow-up edits")
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
     parser.add_argument("--limit", type=int, help="process at most this many new images")
     parser.add_argument("--output", type=Path, help="override the JSONL candidate output path")
@@ -132,8 +217,8 @@ def main() -> int:
         parser.error("ensemble requires vision mode and uses the model list in config.yaml")
     if args.select and not ensemble:
         parser.error("--select requires the three-model ensemble")
-    if args.select and (args.iteration is None or args.iteration <= 0):
-        parser.error("--select requires a positive --iteration number")
+    if (args.select or args.validate_scenario) and (args.iteration is None or args.iteration <= 0):
+        parser.error("--select and --validate-scenario require a positive --iteration number")
     if args.execute_code and not args.select:
         parser.error("--execute-code requires --select and a positive --iteration")
     if args.segment and not args.select:
@@ -145,7 +230,15 @@ def main() -> int:
     generation_settings = settings["ensemble"] if ensemble else settings
     dataset_root = PROJECT_ROOT / settings["dataset_root"]
     output_path = args.output or (PROJECT_ROOT / generation_settings["output_jsonl"])
-    selection_path = output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl") if args.select else None
+    selection_path = (output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl")
+                      if args.select or args.validate_scenario else None)
+    if args.validate_scenario and not (args.execute_code or args.segment):
+        try:
+            return validate_saved_scenarios(dataset_root, selection_path, settings, iteration=args.iteration,
+                                            limit=args.limit, overwrite=args.overwrite)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
     code_path = None
     completed_code = {}
     if args.execute_code:
@@ -251,7 +344,7 @@ def main() -> int:
             code_pending = args.execute_code and previous_mr.get("type") == "code_image"
             if code_pending:
                 try:
-                    code_digest = code_input_digest(image, previous_mr, code_settings)
+                    code_digest = image_edit_input_digest(image, previous_mr, code_settings)
                 except OSError:
                     pass  # The execution stage records unreadable inputs per image.
                 code_pending = not artifacts_are_current(completed_code.get(image.image_id), code_digest,
@@ -337,7 +430,7 @@ def main() -> int:
                 try:
                     if mr.get("mr_id") != expected_id:
                         raise ValueError("Selected MR ID does not match the image and iteration")
-                    code_digest = code_digest or code_input_digest(image, mr, code_settings)
+                    code_digest = code_digest or image_edit_input_digest(image, mr, code_settings)
                     code_record["input_sha256"] = code_digest
                     code_output_path = (code_directory / expected_id / f"{code_digest[:16]}.png")
                     code_record.update(execute_code_image(image, mr, code_settings, code_digest, code_output_path))
@@ -409,7 +502,15 @@ def main() -> int:
     if flux_path is not None:
         summary.update(flux_edited=flux_edited, flux_needs_review=flux_needs_review, flux_output=str(flux_path))
     print(summary)
-    return 0 if errors == 0 else 1
+    validation_status = 0
+    if args.validate_scenario:
+        try:
+            validation_status = validate_saved_scenarios(dataset_root, selection_path, settings, iteration=args.iteration,
+                                                         limit=args.limit, overwrite=args.overwrite)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(exc, file=sys.stderr)
+            validation_status = 1
+    return 1 if errors or validation_status else 0
 
 
 if __name__ == "__main__":

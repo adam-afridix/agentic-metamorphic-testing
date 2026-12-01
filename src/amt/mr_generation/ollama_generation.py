@@ -13,7 +13,8 @@ from .prompt_builder import (
     build_scene_messages,
 )
 from .records import (
-    CandidateMR, ImageCandidateSet, SceneDescription, SelectionDecision, SingleCandidateProposal, validate_candidate,
+    CandidateMR, ImageCandidateSet, ScenarioAlignmentDecision, SceneDescription, SelectionDecision,
+    SingleCandidateProposal, validate_candidate,
 )
 from .reference_documents import MRReferences
 from .visdrone_test_loader import TestImage
@@ -115,10 +116,25 @@ class OllamaStages:
             raise ValueError(f"Invalid MR selection from {self.model}: {exc}") from exc
         return decision
 
-    def _chat(self, messages: list[dict], schema: dict, *, encoded_image: str | None,
+    def assess_scenario_alignment(self, messages: list[dict], *, source_image: str,
+                                  follow_up_image: str) -> ScenarioAlignmentDecision:
+        response = self._chat(
+            messages, ScenarioAlignmentDecision.model_json_schema(),
+            encoded_images=[source_image, follow_up_image], temperature=0.0,
+            stage="scenario alignment", release_model=True, think=False,
+        )
+        try:
+            return ScenarioAlignmentDecision.model_validate_json(response)
+        except ValueError as exc:
+            raise ValueError(f"Invalid scenario alignment from {self.model}: {exc}") from exc
+
+    def _chat(self, messages: list[dict], schema: dict, *, encoded_image: str | None = None,
+              encoded_images: list[str] | None = None,
               temperature: float, stage: str, release_model: bool = False, think: bool | None = None) -> str:
         if encoded_image is not None:
-            messages[-1]["images"] = [encoded_image]
+            encoded_images = [encoded_image]
+        if encoded_images:
+            messages = [*messages[:-1], {**messages[-1], "images": encoded_images}]
         body = {
             "model": self.model,
             "messages": messages,

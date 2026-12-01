@@ -39,7 +39,7 @@ class CodeImageEditTests(TestCase):
 
     def execute(self, operation, **parameters):
         mr = selected_mr(operation, **parameters)
-        digest = main.code_input_digest(self.image, mr, self.settings)
+        digest = main.image_edit_input_digest(self.image, mr, self.settings)
         return execute_code_image(self.image, mr, self.settings, digest, self.root / f"{operation}.png")
 
     def test_flip_and_resize_align_pixels_and_labels(self):

@@ -62,6 +62,13 @@ class SelectionDecision(BaseModel):
     reason: str = Field(min_length=1, max_length=600)
 
 
+class ScenarioAlignmentDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    scenario_alignment: Literal["pass", "fail", "needs_review"]
+    reason: str = Field(min_length=1, max_length=600)
+
+
 CODE_OPS = {
     "horizontal_flip": set(),
     "vertical_flip": set(),

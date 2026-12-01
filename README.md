@@ -205,6 +205,25 @@ were excluded by the crop policy and images with reflected or replicated
 borders before using them for detector scoring. Successful runs are reused when
 the inputs and settings match and both files exist.
 
+### Validate scenario alignment
+
+```bash
+python main.py --validate-scenario --iteration 1 --limit 5
+```
+
+This runs a local Qwen3-VL comparison of saved code and FLUX edits, plus
+InstructPix2Pix edits where configured. Each request sends the original image first and the follow-up second,
+with the MR parameters and FLUX mask bounds when relevant. Results are saved in
+`.scenario-alignment.jsonl` as `pass`, `fail`, or `needs_review` with a reason.
+The check compares the underlying scene. Whether the requested edit happened
+and whether the follow-up labels are usable remain separate checks.
+
+The model, context size, and image-size limit are in
+`mr_generation.scenario_alignment`. Use `--output` if candidate generation used
+a custom output path. You can also append `--validate-scenario` to an execution
+command to validate after saving edits. Each pass uses its own `--limit`.
+Existing decisions are reused for unchanged evidence and settings.
+
 ## MR selection (Hanzlah)
 
 Needs `sentence-transformers` and `faiss-cpu` (in `requirements.txt`; they download `all-MiniLM-L6-v2`, about 90 MB, on first use). The bandit and the simulated-reward demo need no LLM; only `--modes hybrid` needs Ollama.
