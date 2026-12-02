@@ -49,6 +49,17 @@ mr_generation:
     num_inference_steps: 50
     max_sequence_length: 512
     seed: 0
+  instruct:
+    model: "timbrooks/instruct-pix2pix"
+    checkpoint_dir: "models/instruct-pix2pix"
+    variant: "fp16"
+    device: "cuda:0"
+    precision: "fp16"
+    max_long_edge_px: 1280
+    num_inference_steps: 30
+    guidance_scale: 7.5
+    image_guidance_scale: 1.8
+    seed: 0
   ollama_host: "http://localhost:11434"
   timeout_s: 600
   # Dense test-dev frames can exceed 16K tokens before image tokens are added.

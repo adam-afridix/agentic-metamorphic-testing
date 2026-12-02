@@ -13,6 +13,7 @@ from PIL import Image
 
 import main
 from amt.mr_generation.flux_edit import EditNeedsReview, FluxEditor
+from amt.mr_generation.local_checkpoint import require_diffusers_snapshot
 from amt.mr_generation.segmentation import OneFormerMasks
 from amt.mr_generation.visdrone_test_loader import TestImage
 
@@ -36,6 +37,23 @@ class FluxEditTests(TestCase):
     @staticmethod
     def fake_inpaint(image, mask, prompt):
         return Image.new("RGB", image.size, (10, 20, 30)), {}
+
+    def test_interrupted_checkpoint_identifies_missing_shards(self):
+        checkpoint = self.root / "checkpoint"
+        transformer = checkpoint / "transformer"
+        transformer.mkdir(parents=True)
+        (checkpoint / "model_index.json").write_text("{}")
+        (transformer / "config.json").write_text("{}")
+        first, second = "transformer-1.safetensors", "transformer-2.safetensors"
+        index = transformer / "diffusion_pytorch_model.safetensors.index.json"
+        index.write_text(json.dumps({"weight_map": {"first": first, "second": second}}))
+        (transformer / first).write_bytes(b"fake shard")
+        (transformer / second).touch()
+        components = {"transformer": "diffusion_pytorch_model"}
+        with self.assertRaisesRegex(RuntimeError, "Missing: transformer/transformer-2.safetensors"):
+            require_diffusers_snapshot(checkpoint, "FLUX", components=components)
+        (transformer / second).write_bytes(b"fake shard")
+        require_diffusers_snapshot(checkpoint, "FLUX", components=components)
 
     def test_border_crop_preserves_unmasked_pixels(self):
         output = self.root / "edited.png"

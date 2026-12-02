@@ -9,6 +9,7 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 from PIL import Image, ImageChops, ImageOps
 
+from .local_checkpoint import require_diffusers_snapshot
 from .visdrone_test_loader import TestImage
 
 
@@ -38,8 +39,10 @@ class FluxEditor:
             raise ValueError("FLUX requires at least one inference step and a sequence length from 1 to 512")
 
     def load(self) -> None:
-        if not (self.checkpoint / "model_index.json").is_file():
-            raise RuntimeError(f"FLUX requires a local Diffusers checkpoint in {self.checkpoint}")
+        require_diffusers_snapshot(self.checkpoint, "FLUX", components={
+            "transformer": "diffusion_pytorch_model", "vae": "diffusion_pytorch_model",
+            "text_encoder": "model", "text_encoder_2": "model",
+        })
         try:
             import torch
             from diffusers import BitsAndBytesConfig, FluxFillPipeline, FluxTransformer2DModel

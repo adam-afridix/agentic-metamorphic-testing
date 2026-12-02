@@ -147,8 +147,9 @@ def validate_candidate(mr: CandidateMR, *, image_width: int | None = None,
     elif mr.type == "instruct_edit":
         if p.get("operation") not in {"change_weather", "change_lighting", "change_appearance"}:
             raise ValueError("unsupported InstructPix2Pix operation")
-        if not p.get("instruction"):
-            raise ValueError("instruct_edit candidate requires instruction")
+        instruction = p.get("instruction")
+        if not isinstance(instruction, str) or not instruction.strip():
+            raise ValueError("instruct_edit candidate requires a nonempty text instruction")
     elif mr.type == "video_sequence":
         if p.get("operation") not in {"change_scene_condition", "temporal_object_edit"}:
             raise ValueError("unsupported video operation")

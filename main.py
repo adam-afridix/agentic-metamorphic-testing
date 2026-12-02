@@ -200,6 +200,7 @@ def main() -> int:
     parser.add_argument("--execute-code", action="store_true", help="execute selected code_image MRs on the CPU")
     parser.add_argument("--segment", action="store_true", help="prepare OneFormer masks for selected FLUX edits")
     parser.add_argument("--flux", action="store_true", help="apply FLUX Fill to ready masks for selected edits")
+    parser.add_argument("--instruct", action="store_true", help="apply InstructPix2Pix to selected whole-image edits")
     parser.add_argument("--validate-scenario", action="store_true", help="check scene alignment of saved follow-up edits")
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
     parser.add_argument("--limit", type=int, help="process at most this many new images")
@@ -221,6 +222,8 @@ def main() -> int:
         parser.error("--select and --validate-scenario require a positive --iteration number")
     if args.execute_code and not args.select:
         parser.error("--execute-code requires --select and a positive --iteration")
+    if args.instruct and not args.select:
+        parser.error("--instruct requires --select and a positive --iteration")
     if args.segment and not args.select:
         parser.error("--segment requires --select and a positive --iteration")
     if args.flux and not args.segment:
@@ -232,7 +235,7 @@ def main() -> int:
     output_path = args.output or (PROJECT_ROOT / generation_settings["output_jsonl"])
     selection_path = (output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl")
                       if args.select or args.validate_scenario else None)
-    if args.validate_scenario and not (args.execute_code or args.segment):
+    if args.validate_scenario and not (args.execute_code or args.segment or args.instruct):
         try:
             return validate_saved_scenarios(dataset_root, selection_path, settings, iteration=args.iteration,
                                             limit=args.limit, overwrite=args.overwrite)
@@ -281,6 +284,21 @@ def main() -> int:
         flux_directory = selection_path.with_suffix(".edits").resolve()
         if not args.overwrite:
             completed_edits = read_completed(flux_path, {"edited"})
+    instruct_editor = None
+    instruct_path = None
+    completed_instruct = {}
+    if args.instruct:
+        from amt.mr_generation.instruct_edit import InstructEditor, InstructNeedsReview
+
+        try:
+            instruct_settings = settings["instruct"]
+            instruct_editor = InstructEditor(instruct_settings, PROJECT_ROOT)
+        except (KeyError, TypeError, ValueError) as exc:
+            parser.error(f"Invalid InstructPix2Pix configuration: {exc}")
+        instruct_path = selection_path.with_suffix(".instruct.jsonl")
+        instruct_directory = selection_path.with_suffix(".instruct-edits").resolve()
+        if not args.overwrite:
+            completed_instruct = read_completed(instruct_path, {"edited"})
     refs = load_references(PROJECT_ROOT)
     include_image = args.mode == "vision"
     generator_tags = generation_settings["models"] if ensemble else [text_model]
@@ -302,7 +320,7 @@ def main() -> int:
         parser.error(str(exc))
 
     models_checked = False
-    execution_enabled = args.execute_code or args.segment
+    execution_enabled = args.execute_code or args.segment or args.instruct
     if args.limit != 0 and not execution_enabled:
         try:
             required_models = [analysis.model, *generator_tags]
@@ -324,16 +342,20 @@ def main() -> int:
     code_file = code_path.open(file_mode, encoding="utf-8") if code_path else nullcontext()
     segmentation_file = segmentation_path.open(file_mode, encoding="utf-8") if segmentation_path else nullcontext()
     flux_file = flux_path.open(file_mode, encoding="utf-8") if flux_path else nullcontext()
+    instruct_file = instruct_path.open(file_mode, encoding="utf-8") if instruct_path else nullcontext()
     attempted = accepted = errors = skipped = 0
     selected = no_selection = 0
     code_executed = code_needs_review = 0
     masks_ready = masks_need_review = 0
     flux_edited = flux_needs_review = 0
+    instruct_edited = instruct_needs_review = 0
     with (ExitStack() as cleanup, selection_file as selection_output, code_file as code_output,
-          segmentation_file as segmentation_output, flux_file as flux_output,
+          segmentation_file as segmentation_output, flux_file as flux_output, instruct_file as instruct_output,
           output_path.open(file_mode, encoding="utf-8") as output):
         if flux_editor is not None:
             cleanup.callback(flux_editor.release)
+        if instruct_editor is not None:
+            cleanup.callback(instruct_editor.release)
         for image in iter_test_images(dataset_root):
             cached = existing.get(image.image_id)
             previous_selection = completed_selection.get(image.image_id)
@@ -349,6 +371,15 @@ def main() -> int:
                     pass  # The execution stage records unreadable inputs per image.
                 code_pending = not artifacts_are_current(completed_code.get(image.image_id), code_digest,
                                                         "image_path", "label_path")
+            instruct_digest = None
+            instruct_pending = instruct_editor is not None and previous_mr.get("type") == "instruct_edit"
+            if instruct_pending:
+                try:
+                    instruct_digest = image_edit_input_digest(image, previous_mr, instruct_settings)
+                except OSError:
+                    pass  # The execution stage records unreadable inputs per image.
+                instruct_pending = not artifacts_are_current(
+                    completed_instruct.get(image.image_id), instruct_digest, "image_path")
             previous_mask = completed_masks.get(image.image_id)
             needs_mask = segmenter is not None and previous_mr.get("type") == "flux_masked_edit"
             mask_current = needs_mask and mask_is_current(image, previous_mr, segmentation_settings, previous_mask)
@@ -362,7 +393,7 @@ def main() -> int:
                     pass  # Report unreadable inputs through the normal per-image error path below.
                 flux_pending = not artifacts_are_current(completed_edits.get(image.image_id), flux_digest, "image_path")
             if cached is not None and (selector is None or (
-                selection_is_current and not code_pending and not mask_pending and not flux_pending
+                selection_is_current and not code_pending and not instruct_pending and not mask_pending and not flux_pending
             )):
                 skipped += 1
                 continue
@@ -370,6 +401,8 @@ def main() -> int:
                 break
             if flux_editor is not None and (not selection_is_current or mask_pending):
                 flux_editor.release()
+            if instruct_editor is not None and (not selection_is_current or mask_pending or flux_pending):
+                instruct_editor.release()
             if execution_enabled and not selection_is_current and not models_checked:
                 try:
                     analysis.check_models_available([analysis.model, *generator_tags, selector.model])
@@ -441,6 +474,33 @@ def main() -> int:
                     errors += 1
                 write_record(code_output, code_record)
                 continue
+            if instruct_editor is not None and mr.get("type") == "instruct_edit":
+                if flux_editor is not None:
+                    flux_editor.release()
+                expected_id = f"MR-{image.image_path.stem}-I{args.iteration}"
+                instruct_record = {
+                    "image_id": image.image_id, "mr_id": mr.get("mr_id"), "iteration": args.iteration,
+                    "source_path": str(image.image_path), "parameters": mr.get("parameters"),
+                    "expected": mr.get("expected"), "settings": instruct_settings,
+                }
+                try:
+                    if mr.get("mr_id") != expected_id:
+                        raise ValueError("Selected MR ID does not match the image and iteration")
+                    instruct_digest = instruct_digest or image_edit_input_digest(image, mr, instruct_settings)
+                    instruct_record["input_sha256"] = instruct_digest
+                    edit_path = instruct_directory / expected_id / f"{instruct_digest[:16]}.png"
+                    instruct_record.update(instruct_editor.edit(image, mr, edit_path))
+                    instruct_edited += 1
+                except InstructNeedsReview as exc:
+                    instruct_record.update(status="needs_review", reason=str(exc))
+                    instruct_needs_review += 1
+                except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+                    instruct_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
+                    errors += 1
+                if instruct_record["status"] == "error":
+                    instruct_editor.release()
+                write_record(instruct_output, instruct_record)
+                continue
             if segmenter is None or mr.get("type") != "flux_masked_edit":
                 continue
             if mask_current:
@@ -501,6 +561,9 @@ def main() -> int:
                        segmentation_output=str(segmentation_path))
     if flux_path is not None:
         summary.update(flux_edited=flux_edited, flux_needs_review=flux_needs_review, flux_output=str(flux_path))
+    if instruct_path is not None:
+        summary.update(instruct_edited=instruct_edited, instruct_needs_review=instruct_needs_review,
+                       instruct_output=str(instruct_path))
     print(summary)
     validation_status = 0
     if args.validate_scenario:

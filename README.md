@@ -89,6 +89,7 @@ python main.py --strategy single --model qwen3:8b-q8_0 --limit 5
 
 Use `--mode text` for annotation-only retrieval and generation. That mode skips
 the scene-description request and uses the locally installed `qwen3:8b` model.
+Pull that optional tag with `ollama pull qwen3:8b`.
 The original `scripts/generate_test_image_mrs.py` command also runs this workflow.
 
 Set `OLLAMA_NO_CLOUD=1` in the environment that launches the Ollama server
@@ -164,10 +165,13 @@ prompt. Existing selection records can be reused to prepare missing masks.
 
 Use the local Diffusers snapshot of `black-forest-labs/FLUX.1-Fill-dev` at
 `models/FLUX.1-Fill-dev` with a CUDA PyTorch environment. Install the optional
-inference dependencies when the checkpoint is ready.
+inference dependencies when the checkpoint is ready. Accept the FLUX terms on
+Hugging Face and run `hf auth login` in the environment that will download the
+files. The command below fetches about 34 GB of Diffusers files.
 
 ```bash
 python -m pip install "diffusers==0.36.0" "accelerate>=1.4,<2" "bitsandbytes>=0.48,<1" sentencepiece
+hf download black-forest-labs/FLUX.1-Fill-dev --revision 7326a96224b2513681b5d97281c83af967926bb6 --include "LICENSE.md" "model_index.json" "scheduler/*" "text_encoder/*" "text_encoder_2/*" "tokenizer/*" "tokenizer_2/*" "transformer/*" "vae/*" --local-dir models/FLUX.1-Fill-dev
 python main.py --select --segment --flux --iteration 1 --limit 1
 ```
 
@@ -204,6 +208,29 @@ annotation changes, and any review reasons. Review clipped objects whose labels
 were excluded by the crop policy and images with reflected or replicated
 borders before using them for detector scoring. Successful runs are reused when
 the inputs and settings match and both files exist.
+
+### Apply whole-image InstructPix2Pix edits
+
+The `--instruct` stage uses a local Diffusers snapshot of
+`timbrooks/instruct-pix2pix` at `models/instruct-pix2pix`.
+Use CUDA PyTorch, Diffusers 0.36.0, and the compatible Transformers 4.x
+environment described above. The default configuration loads the FP16 weights.
+
+```bash
+hf download timbrooks/instruct-pix2pix --include "*.fp16.safetensors" "*.json" "tokenizer/merges.txt" --local-dir models/instruct-pix2pix
+python main.py --select --instruct --iteration 1 --limit 1
+```
+
+The stage reuses saved selections and sends the full image and
+`parameters.instruction` to InstructPix2Pix. The configuration limits the
+inference resolution and controls the seed, steps, and guidance scales. The
+result is saved at source dimensions in the adjacent `.instruct-edits`
+directory. The `.instruct.jsonl` log includes the original instruction, actual
+inference size, settings, and CUDA memory measurements when available.
+
+Each generated image requires review before detector scoring. Verify that the
+instruction took effect and that the labeled objects are still visible and
+aligned. The executor writes the PNG and review record for that step.
 
 ### Validate scenario alignment
 
