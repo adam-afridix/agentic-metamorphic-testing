@@ -324,6 +324,23 @@ margin. Cases without descriptions require review. Set both thresholds under
 `mr_generation.clip_validation` after calibrating them on reviewed examples.
 With the default null thresholds, every scored case remains in review.
 
+### Verify requested image manipulations
+
+```bash
+python main.py --verify-manipulation --iteration 1 --limit 5
+```
+
+This checks saved FLUX and InstructPix2Pix results with the local Qwen3-VL
+configured under `mr_generation.manipulation_verification`. The first request
+compares the two images and lists visible differences. The second request adds
+the selected edit instruction and, for a masked edit, the available mask bounds
+and target annotation. It checks the requested effect and classifies each change.
+
+The `.manipulation-verification.jsonl` file records `pass`, `fail`, or
+`needs_review`, with the observed changes, locations, and reasoning. Existing
+decisions are reused when the evidence and configuration match. The command
+can be combined with `--validate-scenario` and `--validate-clip`.
+
 ## MR selection (Hanzlah)
 
 Needs `sentence-transformers` and `faiss-cpu` (in `requirements.txt`; they download `all-MiniLM-L6-v2`, about 90 MB, on first use). The bandit and the simulated-reward demo need no LLM; only `--modes hybrid` needs Ollama.

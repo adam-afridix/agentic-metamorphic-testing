@@ -113,6 +113,12 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
     from amt.mr_generation.scenario_alignment import encode_image, mask_bounds_normalized, scenario_messages
 
     configuration = settings[check]
+    manipulation = check == "manipulation_verification"
+    if manipulation:
+        from amt.mr_generation.manipulation_verification import (
+            COHERENCE_PROMPT, DIFFERENCE_PROMPT, edit_context, verify_manipulation,
+        )
+
     clip = None
     if check == "clip_validation":
         from amt.mr_generation.clip_validation import ClipVerifier
@@ -121,7 +127,7 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
     else:
         edge = configuration["max_image_edge_px"]
         if type(edge) is not int or edge <= 0:
-            raise ValueError("scenario_alignment.max_image_edge_px must be a positive integer")
+            raise ValueError(f"{check}.max_image_edge_px must be a positive integer")
         validator = OllamaStages(host=settings["ollama_host"], timeout_s=settings["timeout_s"],
                                  model=configuration["model"], num_ctx=configuration["num_ctx"])
     if not selection_path.is_file():
@@ -130,7 +136,7 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
     edits = {
         "flux_masked_edit": read_completed(selection_path.with_suffix(".flux.jsonl"), {"edited"}),
     }
-    if clip is None:
+    if check == "scenario_alignment":
         edits["code_image"] = read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"})
     if "instruct" in settings:
         edits["instruct_edit"] = read_completed(selection_path.with_suffix(".instruct.jsonl"), {"edited"})
@@ -173,7 +179,11 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                 messages = None
                 if clip is None:
                     mask_bounds = mask_bounds_normalized(mask, (image.width, image.height)) if mask else None
-                    messages = scenario_messages(mr, mask_bounds)
+                    if manipulation:
+                        context = edit_context(image, mr, mask_bounds)
+                        messages = {"context": context, "prompts": [DIFFERENCE_PROMPT, COHERENCE_PROMPT]}
+                    else:
+                        messages = scenario_messages(mr, mask_bounds)
                 digest = pool_digest({"edit_input_sha256": edit_digest,
                                       "follow_up_sha256": hashlib.sha256(follow_up.read_bytes()).hexdigest(),
                                       "messages": messages, "settings": configuration})
@@ -184,11 +194,16 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                 if clip is not None:
                     record.update(clip.assess(image.image_path, follow_up, mr, mask))
                 else:
-                    decision = validator.assess_scenario_alignment(
-                        messages, source_image=encode_image(image.image_path, edge),
-                        follow_up_image=encode_image(follow_up, edge),
-                    )
-                    record.update(status=decision.scenario_alignment, **decision.model_dump())
+                    source_encoded = encode_image(image.image_path, edge)
+                    follow_up_encoded = encode_image(follow_up, edge)
+                    if manipulation:
+                        record["requested_edit"] = context
+                        record.update(verify_manipulation(validator, source_encoded, follow_up_encoded, context))
+                    else:
+                        decision = validator.assess_scenario_alignment(
+                            messages, source_image=source_encoded, follow_up_image=follow_up_encoded,
+                        )
+                        record.update(status=decision.scenario_alignment, **decision.model_dump())
             except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
                 record.update(status="error", error_type=type(exc).__name__, reason=str(exc))
                 # A service failure affects subsequent pairs too. Leave those pairs for a retry.
@@ -205,7 +220,9 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
 
 def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selection_path: Path, settings: dict) -> int:
     outcome = 0
-    for requested, check in ((args.validate_scenario, "scenario_alignment"), (args.validate_clip, "clip_validation")):
+    checks = ((args.validate_scenario, "scenario_alignment"), (args.validate_clip, "clip_validation"),
+              (args.verify_manipulation, "manipulation_verification"))
+    for requested, check in checks:
         if requested:
             try:
                 result = validate_saved_edits(dataset_root, selection_path, settings, check=check,
@@ -260,6 +277,7 @@ def main() -> int:
     parser.add_argument("--instruct", action="store_true", help="apply InstructPix2Pix to selected whole-image edits")
     parser.add_argument("--validate-scenario", action="store_true", help="check scene alignment of saved follow-up edits")
     parser.add_argument("--validate-clip", action="store_true", help="score saved diffusion edits against before and after text")
+    parser.add_argument("--verify-manipulation", action="store_true", help="verify requested visual changes in saved diffusion edits")
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
     parser.add_argument("--limit", type=int, help="process at most this many new images")
     parser.add_argument("--output", type=Path, help="override the JSONL candidate output path")
@@ -277,7 +295,7 @@ def main() -> int:
         parser.error("ensemble requires vision mode and uses the model list in config.yaml")
     if args.select and not ensemble:
         parser.error("--select requires the three-model ensemble")
-    validate_edits = args.validate_scenario or args.validate_clip
+    validate_edits = args.validate_scenario or args.validate_clip or args.verify_manipulation
     if (args.select or validate_edits) and (args.iteration is None or args.iteration <= 0):
         parser.error("MR selection and validation require a positive --iteration number")
     if args.execute_code and not args.select:

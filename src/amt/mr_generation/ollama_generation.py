@@ -3,7 +3,10 @@
 import json
 import urllib.error
 import urllib.request
+from typing import TypeVar
 from urllib.parse import urlsplit
+
+from pydantic import BaseModel
 
 from .prompt_builder import (
     OUTPUT_SCHEMA,
@@ -18,6 +21,9 @@ from .records import (
 )
 from .reference_documents import MRReferences
 from .visdrone_test_loader import TestImage
+
+
+StructuredDecision = TypeVar("StructuredDecision", bound=BaseModel)
 
 
 class OllamaStages:
@@ -118,15 +124,23 @@ class OllamaStages:
 
     def assess_scenario_alignment(self, messages: list[dict], *, source_image: str,
                                   follow_up_image: str) -> ScenarioAlignmentDecision:
+        return self.compare_images(
+            messages, ScenarioAlignmentDecision, source_image=source_image,
+            follow_up_image=follow_up_image, stage="scenario alignment",
+        )
+
+    def compare_images(self, messages: list[dict], response_type: type[StructuredDecision], *,
+                       source_image: str, follow_up_image: str, stage: str,
+                       release_model: bool = True) -> StructuredDecision:
         response = self._chat(
-            messages, ScenarioAlignmentDecision.model_json_schema(),
+            messages, response_type.model_json_schema(),
             encoded_images=[source_image, follow_up_image], temperature=0.0,
-            stage="scenario alignment", release_model=True, think=False,
+            stage=stage, release_model=release_model, think=False,
         )
         try:
-            return ScenarioAlignmentDecision.model_validate_json(response)
+            return response_type.model_validate_json(response)
         except ValueError as exc:
-            raise ValueError(f"Invalid scenario alignment from {self.model}: {exc}") from exc
+            raise ValueError(f"Invalid {stage} from {self.model}: {exc}") from exc
 
     def _chat(self, messages: list[dict], schema: dict, *, encoded_image: str | None = None,
               encoded_images: list[str] | None = None,

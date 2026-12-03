@@ -22,6 +22,10 @@ mr_generation:
     mask_context_px: 32
     min_after_gain: null
     min_margin_gain: null
+  manipulation_verification:
+    model: "qwen3-vl:8b-instruct"
+    num_ctx: 8192
+    max_image_edge_px: 1280
   code_image:
     seed: 0
     max_output_pixels: 16777216
