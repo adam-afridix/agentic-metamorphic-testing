@@ -109,7 +109,8 @@ def artifacts_are_current(record: dict | None, digest: str | None, *path_fields:
 
 
 def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dict, *,
-                         check: str, iteration: int, limit: int | None, overwrite: bool) -> int:
+                         check: str, iteration: int, limit: int | None, overwrite: bool,
+                         verdicts: dict[str, str]) -> int:
     from amt.mr_generation.scenario_alignment import encode_image, mask_bounds_normalized, scenario_messages
 
     configuration = settings[check]
@@ -189,6 +190,7 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                                       "messages": messages, "settings": configuration})
                 if previous.get(image.image_id, {}).get("input_sha256") == digest:
                     counts["cached"] += 1
+                    verdicts[image.image_id] = previous[image.image_id]["status"]
                     continue
                 record["input_sha256"] = digest
                 if clip is not None:
@@ -214,23 +216,113 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
             counts[record["status"]] += 1
             attempted += 1
             write_record(output, record)
+            if record["status"] != "error":
+                verdicts[image.image_id] = record["status"]
     print({check: counts, "output": str(path)})
     return 1 if counts["error"] else 0
 
 
+def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int, limit: int | None,
+                         overwrite: bool, verdicts: dict[str, str]) -> int:
+    from amt.mr_generation.logical_alignment import (
+        JUDGE_PROMPT, SAMPLE_PROMPT, assess_logical_alignment, validate_sampling_settings,
+    )
+
+    configuration = settings["logical_alignment"]
+    validate_sampling_settings(configuration)
+    validator = OllamaStages(host=settings["ollama_host"], timeout_s=settings["timeout_s"],
+                             model=configuration["model"], num_ctx=configuration["num_ctx"])
+    if not selection_path.is_file():
+        raise FileNotFoundError(f"No saved selection file at {selection_path}")
+    selections = read_completed(selection_path, {"selected", "no_selection"})
+    path = selection_path.with_suffix(".logical-alignment.jsonl")
+    previous = {} if overwrite else read_completed(path, {"pass", "fail", "needs_review"})
+    counts = dict.fromkeys(("pass", "fail", "needs_review", "error", "cached"), 0)
+    attempted = 0
+    with path.open("w" if overwrite else "a", encoding="utf-8") as output:
+        for image_id, selection in selections.items():
+            if limit is not None and attempted >= limit:
+                break
+            mr = selection.get("selected_mr")
+            if not mr:
+                continue
+            digest = pool_digest({"mr": mr, "settings": configuration, "prompts": [SAMPLE_PROMPT, JUDGE_PROMPT]})
+            cached = previous.get(image_id, {})
+            if cached.get("input_sha256") == digest:
+                counts["cached"] += 1
+                verdicts[image_id] = cached["status"]
+                continue
+            record = {"image_id": image_id, "mr_id": mr["mr_id"], "iteration": iteration,
+                      "input_sha256": digest, "model": validator.model, "settings": configuration}
+            attempted += 1
+            try:
+                record.update(assess_logical_alignment(validator, mr, configuration))
+                verdicts[image_id] = record["status"]
+            except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+                record.update(status="error", reason=str(exc), error_type=type(exc).__name__)
+                if isinstance(exc, RuntimeError):
+                    counts["error"] += 1
+                    write_record(output, record)
+                    break
+            counts[record["status"]] += 1
+            write_record(output, record)
+    print({"logical_alignment": counts, "output": str(path)})
+    return 1 if counts["error"] else 0
+
+
+def write_validation_summary(selection_path: Path, iteration: int, results: dict[str, dict[str, str]]) -> None:
+    selections = read_completed(selection_path, {"selected", "no_selection"})
+    path = selection_path.with_suffix(".validation-summary.jsonl")
+    image_ids = set().union(*(verdicts.keys() for verdicts in results.values()))
+    counts = dict.fromkeys(("pass", "fail", "needs_review"), 0)
+    with path.open("w", encoding="utf-8") as output:
+        for image_id in sorted(image_ids):
+            mr = selections.get(image_id, {}).get("selected_mr")
+            if not mr:
+                continue
+            required = ["logical_alignment", "scenario_alignment"]
+            if mr["type"] != "code_image":
+                required.append("manipulation_verification")
+            paper_checks = {check: results[check].get(image_id, "pending") for check in required}
+            values = set(paper_checks.values())
+            if "fail" in values:
+                status = "fail"
+            elif values == {"pass"}:
+                status = "pass"
+            else:
+                status = "needs_review"
+            counts[status] += 1
+            write_record(output, {"image_id": image_id, "mr_id": mr["mr_id"], "iteration": iteration,
+                                  "status": status, "required_checks": paper_checks,
+                                  "clip_validation": results["clip_validation"].get(image_id, "pending")})
+    print({"validation_summary": counts, "output": str(path)})
+
+
 def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selection_path: Path, settings: dict) -> int:
     outcome = 0
-    checks = ((args.validate_scenario, "scenario_alignment"), (args.validate_clip, "clip_validation"),
+    checks = ((args.validate_logical, "logical_alignment"), (args.validate_scenario, "scenario_alignment"),
+              (args.validate_clip, "clip_validation"),
               (args.verify_manipulation, "manipulation_verification"))
+    results = {check: {} for _, check in checks}
     for requested, check in checks:
         if requested:
             try:
-                result = validate_saved_edits(dataset_root, selection_path, settings, check=check,
-                                              iteration=args.iteration, limit=args.limit, overwrite=args.overwrite)
+                options = {"iteration": args.iteration, "limit": args.limit, "overwrite": args.overwrite,
+                           "verdicts": results[check]}
+                if check == "logical_alignment":
+                    result = validate_saved_logic(selection_path, settings, **options)
+                else:
+                    result = validate_saved_edits(dataset_root, selection_path, settings, check=check, **options)
                 outcome |= result
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 print(exc, file=sys.stderr)
                 outcome = 1
+    if args.validate_all and selection_path.is_file():
+        try:
+            write_validation_summary(selection_path, args.iteration, results)
+        except OSError as exc:
+            print(exc, file=sys.stderr)
+            outcome = 1
     return outcome
 
 
@@ -278,6 +370,8 @@ def main() -> int:
     parser.add_argument("--validate-scenario", action="store_true", help="check scene alignment of saved follow-up edits")
     parser.add_argument("--validate-clip", action="store_true", help="score saved diffusion edits against before and after text")
     parser.add_argument("--verify-manipulation", action="store_true", help="verify requested visual changes in saved diffusion edits")
+    parser.add_argument("--validate-logical", action="store_true", help="check whether the selected MR's expected outcome follows")
+    parser.add_argument("--validate-all", action="store_true", help="run all validation checks and write a case summary")
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
     parser.add_argument("--limit", type=int, help="process at most this many new images")
     parser.add_argument("--output", type=Path, help="override the JSONL candidate output path")
@@ -295,7 +389,9 @@ def main() -> int:
         parser.error("ensemble requires vision mode and uses the model list in config.yaml")
     if args.select and not ensemble:
         parser.error("--select requires the three-model ensemble")
-    validate_edits = args.validate_scenario or args.validate_clip or args.verify_manipulation
+    if args.validate_all:
+        args.validate_scenario = args.validate_clip = args.verify_manipulation = args.validate_logical = True
+    validate_edits = args.validate_scenario or args.validate_clip or args.verify_manipulation or args.validate_logical
     if (args.select or validate_edits) and (args.iteration is None or args.iteration <= 0):
         parser.error("MR selection and validation require a positive --iteration number")
     if args.execute_code and not args.select:

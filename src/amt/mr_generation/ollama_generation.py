@@ -142,9 +142,19 @@ class OllamaStages:
         except ValueError as exc:
             raise ValueError(f"Invalid {stage} from {self.model}: {exc}") from exc
 
+    def assess_text(self, messages: list[dict], response_type: type[StructuredDecision], *,
+                    stage: str, temperature: float, seed: int, release_model: bool = True) -> StructuredDecision:
+        response = self._chat(messages, response_type.model_json_schema(), stage=stage,
+                              temperature=temperature, seed=seed, release_model=release_model, think=False)
+        try:
+            return response_type.model_validate_json(response)
+        except ValueError as exc:
+            raise ValueError(f"Invalid {stage} from {self.model}: {exc}") from exc
+
     def _chat(self, messages: list[dict], schema: dict, *, encoded_image: str | None = None,
               encoded_images: list[str] | None = None,
-              temperature: float, stage: str, release_model: bool = False, think: bool | None = None) -> str:
+              temperature: float, stage: str, release_model: bool = False, think: bool | None = None,
+              seed: int | None = None) -> str:
         if encoded_image is not None:
             encoded_images = [encoded_image]
         if encoded_images:
@@ -160,6 +170,8 @@ class OllamaStages:
             body["keep_alive"] = 0
         if think is not None:
             body["think"] = think
+        if seed is not None:
+            body["options"]["seed"] = seed
         request = urllib.request.Request(
             f"{self.host}/api/chat", data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json"}, method="POST",

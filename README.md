@@ -341,6 +341,33 @@ The `.manipulation-verification.jsonl` file records `pass`, `fail`, or
 decisions are reused when the evidence and configuration match. The command
 can be combined with `--validate-scenario` and `--validate-clip`.
 
+### Check MR logic and summarize validation
+
+```bash
+python main.py --validate-logical --iteration 1 --limit 5
+python main.py --validate-all --iteration 1 --limit 5
+```
+
+Logical alignment runs on saved selections and can be run before image editing.
+It adapts SelfCheckGPT's sampling principle to the selected MR. Local Qwen
+independently samples consequences from Given and When, then compares the
+claimed Then and expected annotations against each sample. Unanimous support
+passes, unanimous contradiction fails, and disagreements require review.
+The sampled consequences and individual comparisons are saved in
+`.logical-alignment.jsonl`.
+
+The combined run applies AutoMT's scenario, manipulation, and logical checks to
+saved diffusion edits and records CLIP as supplementary semantic evidence. For
+deterministic code edits it uses scenario and logical alignment. A required
+check failure gives an overall failure. Missing or uncertain required checks
+leave the case in review. See `.validation-summary.jsonl` for each verdict.
+This summary covers the validation checks. Follow-up labels have their own
+review before detector scoring.
+
+References: [AutoMT, RQ2](https://arxiv.org/html/2510.19438v1#S4.SS3.SSS2),
+[DICE](https://arxiv.org/html/2505.20405#S3.SS2), and
+[SelfCheckGPT](https://aclanthology.org/2023.emnlp-main.557/).
+
 ## MR selection (Hanzlah)
 
 Needs `sentence-transformers` and `faiss-cpu` (in `requirements.txt`; they download `all-MiniLM-L6-v2`, about 90 MB, on first use). The bandit and the simulated-reward demo need no LLM; only `--modes hybrid` needs Ollama.
