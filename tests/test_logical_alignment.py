@@ -103,3 +103,40 @@ class LogicalAlignmentTests(TestCase):
             self.assertEqual(records["good"]["clip_validation"], "needs_review")
             self.assertEqual(records["failed"]["status"], "fail")
             self.assertEqual(records["pending"]["status"], "needs_review")
+
+    def test_code_annotation_flags_block_pass_and_keep_reasons(self):
+        with TemporaryDirectory() as temporary:
+            selection = Path(temporary) / "candidate.selection-I1.jsonl"
+            image_ids = ("clean", "flagged", "missing", "other_mr", "failed")
+            selection.write_text("".join(json.dumps({
+                "status": "selected", "image_id": image_id,
+                "selected_mr": {**MR, "mr_id": f"MR-{image_id}-I1", "type": "code_image"},
+            }) + "\n" for image_id in image_ids), encoding="utf-8")
+            reason = "The crop excludes labels for partially visible objects"
+            cases = [
+                ("clean", "MR-clean-I1", "not_required", []),
+                ("flagged", "MR-flagged-I1", "pending", [reason]),
+                ("other_mr", "MR-different-I1", "not_required", []),
+                ("failed", "MR-failed-I1", "pending", [reason]),
+            ]
+            selection.with_suffix(".code.jsonl").write_text("".join(json.dumps({
+                "status": "executed", "image_id": image_id, "mr_id": mr_id,
+                "review_status": status, "review_reasons": reasons,
+            }) + "\n" for image_id, mr_id, status, reasons in cases), encoding="utf-8")
+            results = {
+                "logical_alignment": dict.fromkeys(image_ids, "pass") | {"failed": "fail"},
+                "scenario_alignment": dict.fromkeys(image_ids, "pass"),
+                "manipulation_verification": {},
+                "clip_validation": {},
+            }
+            with patch("builtins.print"):
+                main.write_validation_summary(selection, 1, results)
+            lines = selection.with_suffix(".validation-summary.jsonl").read_text(encoding="utf-8").splitlines()
+            records = {row["image_id"]: row for row in map(json.loads, lines)}
+            self.assertEqual({key: row["status"] for key, row in records.items()}, {
+                "clean": "pass", "flagged": "needs_review", "missing": "needs_review",
+                "other_mr": "needs_review", "failed": "fail",
+            })
+            self.assertEqual(records["flagged"]["code_annotation_review"], {
+                "status": "pending", "reasons": [reason],
+            })

@@ -272,6 +272,7 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
 
 def write_validation_summary(selection_path: Path, iteration: int, results: dict[str, dict[str, str]]) -> None:
     selections = read_completed(selection_path, {"selected", "no_selection"})
+    code_edits = read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"})
     path = selection_path.with_suffix(".validation-summary.jsonl")
     image_ids = set().union(*(verdicts.keys() for verdicts in results.values()))
     counts = dict.fromkeys(("pass", "fail", "needs_review"), 0)
@@ -285,6 +286,18 @@ def write_validation_summary(selection_path: Path, iteration: int, results: dict
                 required.append("manipulation_verification")
             paper_checks = {check: results[check].get(image_id, "pending") for check in required}
             values = set(paper_checks.values())
+            annotations = {}
+            if mr["type"] == "code_image":
+                edit = code_edits.get(image_id, {})
+                review_status = edit.get("review_status") if edit.get("mr_id") == mr["mr_id"] else None
+                if review_status in ("pending", "not_required"):
+                    review_reasons = edit.get("review_reasons", [])
+                else:
+                    review_status = "unknown"
+                    review_reasons = ["No annotation review result for the selected code edit"]
+                annotations["code_annotation_review"] = {"status": review_status, "reasons": review_reasons}
+                if review_status != "not_required":
+                    values.add("needs_review")
             if "fail" in values:
                 status = "fail"
             elif values == {"pass"}:
@@ -294,7 +307,8 @@ def write_validation_summary(selection_path: Path, iteration: int, results: dict
             counts[status] += 1
             write_record(output, {"image_id": image_id, "mr_id": mr["mr_id"], "iteration": iteration,
                                   "status": status, "required_checks": paper_checks,
-                                  "clip_validation": results["clip_validation"].get(image_id, "pending")})
+                                  "clip_validation": results["clip_validation"].get(image_id, "pending"),
+                                  **annotations})
     print({"validation_summary": counts, "output": str(path)})
 
 

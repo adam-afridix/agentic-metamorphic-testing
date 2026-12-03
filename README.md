@@ -360,9 +360,11 @@ The combined run applies AutoMT's scenario, manipulation, and logical checks to
 saved diffusion edits and records CLIP as supplementary semantic evidence. For
 deterministic code edits it uses scenario and logical alignment. A required
 check failure gives an overall failure. Missing or uncertain required checks
-leave the case in review. See `.validation-summary.jsonl` for each verdict.
-This summary covers the validation checks. Follow-up labels have their own
-review before detector scoring.
+leave the case in review. Code edits also stay in review when the transform
+flags the generated annotations or its annotation review result is missing.
+See `.validation-summary.jsonl` for each verdict and any annotation review
+reasons. Follow-up labels for diffusion edits have their own review before
+detector scoring.
 
 References: [AutoMT, RQ2](https://arxiv.org/html/2510.19438v1#S4.SS3.SSS2),
 [DICE](https://arxiv.org/html/2505.20405#S3.SS2), and
