@@ -1,0 +1,81 @@
+\chapter{Repository and Contribution Evidence}
+\label{app:repository}
+
+\textbf{Remote:} \url{https://github.com/adam-afridix/agentic-metamorphic-testing}\\
+\textbf{Default branch:} \texttt{feat/adam-foundation} on the remote; the integrated Mid-1 baseline is \texttt{main} at \texttt{39923ad}.\\
+\textbf{Not tracked:} \texttt{VisDrone2019-DET-test-dev/}, \texttt{yolov8n.pt} and \texttt{outputs/} (listed in \texttt{.gitignore}).
+
+\section*{Commit log}
+Table~\ref{tab:commit-log} is the full history of all branches, newest first, as given by \texttt{git log -{}-all}.
+
+{\footnotesize
+\begin{longtable}{>{\ttfamily}p{0.09\textwidth} >{\raggedright\arraybackslash}p{0.16\textwidth} >{\raggedright\arraybackslash}p{0.66\textwidth}}
+\caption{Commit log (all branches)}
+\label{tab:commit-log}\\
+\toprule
+\normalfont\textbf{Commit} & \textbf{Author} & \textbf{Message} \\
+\midrule
+\endfirsthead
+\toprule
+\normalfont\textbf{Commit} & \textbf{Author} & \textbf{Message} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+39923ad & Adam Afridi & Merge feat/run-report: HTML run reports and end-to-end run\_pipeline.py \\
+0fbcb0f & Adam Afridi & Fix clipped chart labels in run reports \\
+c14f98a & Adam Afridi & Document run reports and explain Qwen retries in the log \\
+5f87d40 & Saim Ali Abbasi & Retry Ollama server errors with a new seed and report Ollama's message \\
+a2ee0b0 & Adam Afridi & Add end-to-end run\_pipeline.py and an HTML report for every script \\
+5b240e8 & Adam Afridi & Add observer hooks and report helpers for pipeline stages \\
+f29d691 & Adam Afridi & Add HTML run-report package \\
+3696f36 & Adam Afridi & Merge feat/hanzlah-selection: RAG, contextual bandit and MR selection \\
+52908ce & Adam Afridi & Merge feat/saim-generation: MR generation, validation and clustering \\
+f3e92ad & Adam Afridi & Merge feat/adam-foundation: core, knowledge base, transforms and executor \\
+244ea34 & Hanzlah Hassan & Add selection loop, run persistence, evaluation metrics and run\_select.py \\
+c168ee8 & Hanzlah Hassan & Add Qwen MR selector over a RAG-grounded bandit shortlist \\
+c397a75 & Hanzlah Hassan & Add parameter policy and simulated reward provider \\
+dcfdbe2 & Hanzlah Hassan & Add disjoint LinUCB and MR eligibility filtering \\
+88c7601 & Hanzlah Hassan & Add image context features for the bandit \\
+e67fbd5 & Hanzlah Hassan & Add RAG index over VisDrone knowledge and the MR knowledge base \\
+8d335ee & Saim Ali Abbasi & Add generation pipeline, run scripts and docs \\
+af977a9 & Saim Ali Abbasi & Reject identity parameter values in generated MRs \\
+b2ac186 & Saim Ali Abbasi & Add MR signatures, similarity and development-phase clustering \\
+641f407 & Saim Ali Abbasi & Add MR validator and quality-aware fix loop \\
+1be5797 & Saim Ali Abbasi & Add MR candidate generator and reply parser \\
+99e2d32 & Saim Ali Abbasi & Add prompt templates for MR inference and fixing \\
+7aceb26 & Saim Ali Abbasi & Add Ollama client for local Qwen3 with retries and JSON mode \\
+cc42c47 & Adam Afridi & Add MR transform library and executor with violation verdict \\
+19bbfa2 & Adam Afridi & Add fixed VisDrone knowledge and seed MR knowledge base \\
+62341d8 & Adam Afridi & Add YOLOv8n detector wrapper with COCO to VisDrone class mapping \\
+d0b17ea & Adam Afridi & Add VisDrone dataset loader and annotation parser \\
+a784ee8 & Adam Afridi & Add shared schemas for MRs, detections and execution results \\
+0447f36 & Adam Afridi & Scaffold project: config, gitignore, README and test setup \\
+\end{longtable}
+}
+
+\section*{Source tree (\texttt{main})}
+{\footnotesize\raggedright
+\path{config.yaml}, \path{pyproject.toml}, \path{requirements.txt}, \path{README.md}\\
+\path{data/knowledge/}: MR knowledge base, VisDrone knowledge\\
+\path{scripts/}: \path{run_generate.py}, \path{run_cluster.py}, \path{run_select.py}, \path{run_pipeline.py}\\
+\path{src/amt/core/}: config, schemas, loader, detector, transforms, executor\\
+\path{src/amt/knowledge/}: loaders\\
+\path{src/amt/generation/}: client, prompts, generator, validator, fixer, pipeline\\
+\path{src/amt/clustering/}: signature, cluster\\
+\path{src/amt/rag/}: documents, embedder, index\\
+\path{src/amt/bandit/}: context, eligibility, LinUCB, parameter policy, reward\\
+\path{src/amt/selection/}: pool, selector, loop, store, metrics\\
+\path{src/amt/reporting/}: session, events, observers, helpers, charts, visuals, render\\
+\path{tests/}: 21 files, 200 tests
+\par}
+
+\section*{One owned commit per member}
+\begin{itemize}
+    \item \textbf{Adam Afridi:} \texttt{cc42c47} --- MR transform library and executor with violation verdict (M7, M9).
+    \item \textbf{Saim Ali Abbasi:} \texttt{641f407} --- MR validator and quality-aware fix loop (M8).
+    \item \textbf{Hanzlah Hassan:} \texttt{dcfdbe2} --- disjoint LinUCB and MR eligibility filtering (M6).
+\end{itemize}
+
+\section{Final-report revision evidence}
+The current audited working branch is \texttt{main2} at \texttt{abae631}; the branch and paths above refer to the historical baseline unless stated otherwise. Use \texttt{git log 39923ad..abae631} and \texttt{git diff --stat 39923ad abae631} to reproduce the revision comparison. The current entry points are \texttt{main.py}, \texttt{scripts/serve\_ui.py}, and the portable launchers. Local output locations are referenced in Chapter~\ref{ch:experiments}; generated private artifacts are excluded from the report.

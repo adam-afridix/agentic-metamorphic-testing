@@ -1,0 +1,41 @@
+\begin{tikzpicture}[
+    cls/.style={draw, rectangle split, rectangle split parts=2, rectangle split part fill={gray!15,white},
+                text width=3.0cm, font=\scriptsize, align=left, inner sep=2.5pt},
+    asc/.style={semithick},
+    mult/.style={font=\tiny, inner sep=1pt}
+]
+% Row 1
+\node[cls] (scene) at (1.75,0) {\centering\textbf{SceneRecord}\nodepart{two}lighting, weather\\density, viewpoint\\editable\_mask};
+\node[cls] (camp) at (5.5,0) {\centering\textbf{Campaign}\nodepart{two}campaign\_id\\policy, budget, seed\\dataset\_split};
+\node[cls] (model) at (9.25,0) {\centering\textbf{RegisteredModel}\nodepart{two}model\_id, format\\weights\_digest, class\_map\\access: white / black box};
+\node[cls] (onto) at (13.0,0) {\centering\textbf{ClassOntology}\nodepart{two}classes[ ]\\dataset\_mapping\\(VisDrone, NESCOM ASCEND Tower)};
+
+% Row 2
+\node[cls] (src) at (1.75,-3.2) {\centering\textbf{SourceImage}\nodepart{two}source\_id, split\\path, gt[ ]};
+\node[cls] (fu) at (5.5,-3.2) {\centering\textbf{FollowUpCase}\nodepart{two}step\_id, parameters\\path, derived\_gt};
+\node[cls] (pred) at (9.25,-3.2) {\centering\textbf{PredictionSet}\nodepart{two}model\_id, image\_ref\\boxes[ ] (I-PRED)};
+\node[cls] (prof) at (13.0,-3.2) {\centering\textbf{FailureProfile}\nodepart{two}by\_mr, by\_class\\by\_scene, by\_model};
+
+% Row 3
+\node[cls] (val) at (1.75,-6.4) {\centering\textbf{ValidationResult}\nodepart{two}check\_scores\\decision, repairs};
+\node[cls] (mr) at (5.5,-6.4) {\centering\textbf{MetamorphicRelation}\nodepart{two}mr\_id, given / when / then\\gt\_rule, tolerance};
+\node[cls] (ver) at (9.25,-6.4) {\centering\textbf{Verdict}\nodepart{two}label: Pass / Violation /\\Inconclusive; evidence, reward};
+\node[cls] (ft) at (13.0,-6.4) {\centering\textbf{FineTuneRun}\nodepart{two}base\_model\_id, manifest\\mAP\_before, mAP\_after};
+
+% Associations
+\draw[asc] (scene.south) -- node[mult, pos=0.12, right] {0..1} node[mult, pos=0.88, right] {1} (src.north);
+\draw[asc] (camp.south west) -- node[mult, pos=0.12, above left] {1} node[mult, pos=0.85, above left] {1..*} (src.north east);
+\draw[asc] (camp.south) -- node[mult, pos=0.12, right] {1} node[mult, pos=0.88, right] {0..*} (fu.north);
+\draw[asc] (camp.east) -- node[mult, pos=0.15, above] {1} node[mult, pos=0.85, above] {1..*} (model.west);
+\draw[asc] (model.east) -- node[mult, pos=0.15, above] {*} node[mult, pos=0.85, above] {1} (onto.west);
+\draw[asc] (model.south) -- node[mult, pos=0.12, right] {1} node[mult, pos=0.88, right] {0..*} (pred.north);
+\draw[asc] (src.east) -- node[mult, pos=0.15, above] {1} node[mult, pos=0.85, above] {0..*} (fu.west);
+\draw[asc] (fu.east) -- node[mult, pos=0.15, above] {1} node[mult, pos=0.85, above] {0..*} (pred.west);
+\draw[asc] (fu.south west) -- node[mult, pos=0.15, below right] {1} node[mult, pos=0.85, below right] {1} (val.north east);
+\draw[asc] (fu.south) -- node[mult, pos=0.12, right] {0..*} node[mult, pos=0.88, right] {1} (mr.north);
+\draw[asc] (fu.south east) -- node[mult, pos=0.15, below left] {1} node[mult, pos=0.82, above right] {0..*} (ver.north west);
+\draw[asc] (pred.south) -- node[mult, pos=0.12, right] {2} node[mult, pos=0.88, right] {0..*} (ver.north);
+\draw[asc] (ver.north east) -- node[mult, pos=0.15, above left] {0..*} node[mult, pos=0.85, above left] {1} (prof.south west);
+\draw[asc] (prof.south) -- node[mult, pos=0.12, right] {1} node[mult, pos=0.88, right] {0..*} (ft.north);
+\draw[asc] (camp.north) to[out=35, in=145] node[mult, pos=0.08, above left] {1} node[mult, pos=0.5, above] {uses} node[mult, pos=0.92, above right] {1} (onto.north);
+\end{tikzpicture}

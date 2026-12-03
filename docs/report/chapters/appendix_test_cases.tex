@@ -1,0 +1,95 @@
+\chapter{Detailed Test Cases}
+\label{app:test-cases}
+
+The automated tests are grouped in Table~\ref{tab:repo-tests} and live in the repository's \texttt{tests/} folder. The requirement-level cases below give setup, steps, the expected result and the result of the run of 15 October 2026 on \texttt{main} at \texttt{39923ad}. Each passing case names the \texttt{pytest} function that implements it.
+
+\newcommand{\tcresult}[1]{\par{\raggedright\textbf{Result:} #1\par}\medskip}
+
+\subsection*{TC-M1-01 Label filter}
+\textbf{Setup:} An annotation file with a pedestrian, an ignored region (category 0), an \emph{others} box (category 11) and a score-0 box.\\
+\textbf{Steps:} Parse with \texttt{parse\_annotation\_file}.\\
+\textbf{Expected:} Only the pedestrian remains, converted from xywh to xyxy.\\
+\tcresult{Pass --- \path{test_parse_converts_xywh_to_xyxy_and_drops_ignored}.}
+
+\subsection*{TC-M1-02 Pairing and stable identifiers}
+\textbf{Setup:} A dataset folder with matching images and annotations, and one with an unpaired file.\\
+\textbf{Expected:} The first loads with image stems as identifiers in sorted order; the second is rejected with the unpaired names.\\
+\tcresult{Pass --- \path{test_dataset_pairs_and_loads}, \path{test_dataset_detects_unpaired_files}.}
+
+\subsection*{TC-M1-03 Second dataset adapter}
+\textbf{Setup:} A fixture in a second annotation format (for example COCO JSON or YOLO text), standing in for the NESCOM ASCEND Tower format until their dataset is provided.\\
+\textbf{Expected:} The same ground-truth schema as TC-M1-01, with classes mapped through the ontology; no change to M2--M9.\\
+\tcresult{Planned for FYP-2.}
+
+\subsection*{TC-M2-01 Same detector and settings for source and follow-up}
+\textbf{Setup:} A recording stub detector passed to the executor trace.\\
+\textbf{Expected:} Exactly two calls, source then follow-up, through the same detector object and settings.\\
+\tcresult{Pass --- \path{test_recording_detector_keeps_both_calls_in_order}.}
+
+\subsection*{TC-M2-02 MUT failure is not a violation}
+\textbf{Setup:} Point the adapter at a missing weights file, or raise an exception inside \texttt{predict}.\\
+\textbf{Expected:} A run error is recorded; no violation verdict is produced.\\
+\tcresult{Planned for Iteration~2.}
+
+\subsection*{TC-M2-03 Unmapped classes are dropped}
+\textbf{Setup:} The COCO-trained \texttt{yolov8n.pt} and the class map of \texttt{config.yaml}, on a real VisDrone image.\\
+\textbf{Expected:} Every returned detection has a VisDrone class id; COCO classes outside the map never appear.\\
+\tcresult{Written --- \path{test_unmapped_coco_classes_are_dropped}; runs in the slow suite, where the weights are present.}
+
+\subsection*{TC-M2-04 Same campaign on two models}
+\textbf{Setup:} Register the reference YOLOv8n and a second detector with valid class maps; run one deterministic campaign on both.\\
+\textbf{Expected:} One verdict per (follow-up case, model); identical follow-up images for both models; separate baselines.\\
+\tcresult{Planned for Iteration~3.}
+
+\subsection*{TC-M3-01 Fixture mAP}
+\textbf{Setup:} A three-image fixture with stored predictions and a stored metric table.\\
+\textbf{Expected:} Recomputed precision, recall and mAP match the stored table.\\
+\tcresult{Planned for Iteration~2.}
+
+\subsection*{TC-M5-01 Seed MRs pass validation}
+\textbf{Setup:} The 8 predefined MRs of \texttt{mr\_knowledge\_base.json}.\\
+\textbf{Expected:} Every MR has quality rank 0 (no syntax, executability or frame-condition error).\\
+\tcresult{Pass --- \path{test_every_seed_mr_passes_validation} (8 parametrised cases).}
+
+\subsection*{TC-M5-02 Repair or rejection of a generated MR}
+\textbf{Setup:} A scripted LLM that first returns a broken MR and then a repaired one; a second script whose repair does not reduce the error count.\\
+\textbf{Expected:} The first MR is accepted after one repair with its id unchanged; the second is rejected with its errors, and the loop stops early.\\
+\tcresult{Pass --- \path{test_fixer_repairs_in_one_iteration_and_keeps_id}, \path{test_stops_when_fix_does_not_improve_and_rejects}, \path{test_pipeline_accepts_fixes_rejects_and_drops_duplicates}.}
+
+\subsection*{TC-M5-03 RAG ranking}
+\textbf{Setup:} An index over the knowledge snippets and MRs with a deterministic embedder.\\
+\textbf{Expected:} A query about a matching topic returns the matching snippet first; a kind filter returns only that kind.\\
+\tcresult{Pass --- \path{test_search_ranks_the_matching_document_first}, \path{test_search_can_restrict_to_kinds}.}
+
+\subsection*{TC-M6-01 Bandit learns and beats random}
+\textbf{Setup:} Two contexts with a different best MR in each, and a seeded simulated reward.\\
+\textbf{Expected:} LinUCB converges to the best MR per context and earns more reward than random selection on the same images and noise.\\
+\tcresult{Pass --- \path{test_learns_which_arm_is_best_in_each_context}, \path{test_bandit_learns_and_beats_random}.}
+
+\subsection*{TC-M7-01 Box maps follow the pixels}
+\textbf{Setup:} A synthetic image with one white rectangle; each geometric transform (horizontal and vertical flip, rotation, shear, scale-and-pad).\\
+\textbf{Expected:} The mapped box encloses the transformed rectangle. For a horizontal flip of width \(W = 1920\), the box \((100, 50, 200, 180)\) maps to \((1720, 50, 1820, 180)\).\\
+\tcresult{Pass --- \path{test_box_map_follows_the_pixels} (6 parametrised cases).}
+
+\subsection*{TC-M9-01 Violation and pass}
+\textbf{Setup:} A stub detector that returns the same boxes whatever the image, and one that mirrors its boxes with the image.\\
+\textbf{Expected:} The horizontal-flip MR is violated by the first and passes for the second.\\
+\tcresult{Pass --- \path{test_flip_mr_violated_by_detector_that_ignores_the_image}, \path{test_flip_mr_passes_for_equivariant_detector}.}
+
+\subsection*{TC-M11-01 Step record completeness}
+\textbf{Setup:} One selection step with an execution hook.\\
+\textbf{Expected:} The stored record contains the image, mode, seed, context, eligible MRs, chosen MR and parameters, bandit score, reward and execution result.\\
+\tcresult{Pass --- \path{test_record_contains_everything_that_must_be_persisted}.}
+
+\subsection*{TC-M11-02 Resumable run}
+\textbf{Setup:} A run of \(2n\) steps, and a run of \(n\) steps that is saved, reloaded and continued for \(n\) more.\\
+\textbf{Expected:} Identical step records and policy state.\\
+\tcresult{Pass --- \path{test_resuming_from_saved_state_matches_an_uninterrupted_run}.}
+
+\subsection*{TC-M11-03 Offline install and run}
+\textbf{Setup:} A clean machine with no network; install from the offline bundle (wheels, weights and the Ollama model).\\
+\textbf{Expected:} Installation and a deterministic campaign complete; no outbound connection is attempted. Repeated on a GPU system at NESCOM ASCEND Tower when access is granted.\\
+\tcresult{Planned for FYP-2.}
+
+\section{Current regression and planned acceptance evidence}
+The 20 current source tests and their results are recorded in Chapter~\ref{ch:testing}. To complete the approved acceptance suite, exercise a registered detector against matched source and follow-up predictions, assert that a rejected or unresolved image cannot yield an MR violation, verify that the exact selected arm receives the scored observation, and replay the run from persisted evidence. Also verify an interrupted job and a fresh evaluator setup. These acceptance cases are pending.

@@ -1,0 +1,280 @@
+\chapter{Proposal Feedback and Iteration Plan}
+
+The proposal and iteration planning records below are retained as historical evidence. The current revision diverged from the planned detector loop when the legacy prototype was removed in \texttt{f98162e}. The recovery plan is to preserve the new artifacts, connect an explicit detector and validation handoff, and verify the original acceptance criteria before claiming completion. The denominator for the handbook's approximately 45\% target is the supervisor-approved scope. A module count cannot establish that percentage.
+
+\section{Proposal Feedback Summary}
+The project was evaluated twice at the proposal stage. The first proposal defence was not approved, and the project was approved at the re-defence. This section summarises the feedback from both evaluations and how the team interpreted it.
+
+\subsection*{Proposal Defence (result issued 14 September 2026)}
+\textbf{Decision:} Rejected. The group was required to make major modifications and present again at a re-defence.
+
+The panel's comments were:
+\begin{itemize}
+    \item The project scope and domain were not clear, and the problem statement and scope were ambiguous.
+    \item Every student must participate when answering panel questions.
+    \item The presentation was poor and understanding was weak. The panel noted that the idea has potential, but the students were unable to explain their work or accomplishments.
+    \item The domain to be used must be specified, and potential real-world generalisability issues must be addressed using metamorphic testing principles.
+    \item The applicability of the problem and the framing of the idea should be clarified with the supervisor.
+\end{itemize}
+
+The panel listed four concrete improvements: (1) make the project domain-specific, (2) come up with metamorphic scenarios, (3) find real-world case studies, and (4) present a small proof-of-concept (POC) experiment with Qwen vision models.
+
+\textbf{Our interpretation.} The original proposal described a general framework for detection, tracking and segmentation models with no fixed domain, so the panel could not judge what would actually be built and evaluated. The main response was therefore to fix one evaluation domain, \emph{UAV-based aerial surveillance}, with a public development dataset (VisDrone-DET, 10 classes) and a first reference model (YOLOv8n), a planned transition to the NESCOM ASCEND Tower datasets and custom detectors on their offline GPU systems, and the other vision tasks kept behind the task-aware model adapter. YOLOv8n is the starting point for development, not the only model that will be tested. The weak-understanding comment was addressed by giving each member primary ownership of one technical area (Section~\ref{sec:work-breakdown}), so that every member can explain and defend that area.
+
+\subsection*{Proposal Re-Defence (result issued 5 October 2026)}
+\textbf{Decision:} Approved.
+
+The panel found that the work was good overall and was presented well, and made three recommendations:
+\begin{itemize}
+    \item Conduct more research on validation checks.
+    \item Continue improving presentation skills.
+    \item Determine the best approach to evaluate the generated outputs.
+\end{itemize}
+
+\textbf{Our interpretation.} The first and third recommendations concern the weakest point identified in our own literature review: generated follow-up images are often invalid, and a reported violation is only trustworthy if the image that caused it is valid. The research requested by the panel is reported in Section~\ref{sec:validation-research}. It led to a layered quality gate and to an evaluation protocol in which each output of the framework (MRs, follow-up images, violations and the fine-tuned model) is evaluated separately, including against human judgement.
+
+\section{Proposal Action Register}
+Table~\ref{tab:action-register} lists every required change from both evaluations, the action taken and the evidence. The complete register in the format of the Panel Action Register (Form~10), including owners, due dates and a column for the panel's status, is given in Appendix~\ref{app:action-register}. Items marked \emph{Partly} or \emph{Open} are carried forward and will be updated before each evaluation.
+
+{\small
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.05\textwidth} >{\raggedright\arraybackslash}p{0.26\textwidth} >{\raggedright\arraybackslash}p{0.31\textwidth} >{\raggedright\arraybackslash}p{0.08\textwidth} >{\raggedright\arraybackslash}p{0.15\textwidth}}
+\caption{Proposal action register (summary)}
+\label{tab:action-register}\\
+\toprule
+\textbf{ID} & \textbf{Feedback / required change} & \textbf{Action taken} & \textbf{Status} & \textbf{Evidence} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{Feedback / required change} & \textbf{Action taken} & \textbf{Status} & \textbf{Evidence} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{5}{l}{\emph{Raised at the proposal defence}} \\
+A1 & Make the project domain-specific; clarify scope and domain & Domain fixed to UAV aerial surveillance; VisDrone-DET and reference YOLOv8n for development, then NESCOM ASCEND Tower data and custom detectors; explicit in-scope and out-of-scope list & Done & Section~\ref{sec:scope}; re-defence slides 2 and 7 \\
+\addlinespace
+A2 & Problem statement and scope are ambiguous & Problem statement rewritten around three practical problems: coverage gaps, missing ground truth and annotation labour & Done & Section~\ref{sec:problem} \\
+\addlinespace
+A3 & Every student must participate in answering questions & Each member owns one technical area and answers questions on it & Done & Section~\ref{sec:work-breakdown}; re-defence result \\
+\addlinespace
+A4 & Weak presentation and understanding; work not explained & Internal rehearsals; each member presented his own area; live prototype demonstrated & Done & Re-defence result (``presented well'') \\
+\addlinespace
+A5 & Address real-world generalisability using MT principles & MRs model camera and environmental variations (lighting, weather, altitude, noise); validation on NESCOM ASCEND Tower data and custom detectors planned & Done & Section~\ref{sec:context}; Table~\ref{tab:mr-scenarios}; SC7 \\
+\addlinespace
+A6 & Clarify applicability and framing with the supervisor & Framing agreed: a task-aware framework, evaluated in the UAV domain, with NESCOM ASCEND Tower as sponsor & Done & Meetings of 19 Sep and 24 Sep 2026 (Appendix~\ref{app:meetings}) \\
+\addlinespace
+A7 & Come up with metamorphic scenarios & Given--When--Then scenarios defined for UAV detection; 8 predefined MRs in the MR knowledge base, extended by validated Qwen-generated MRs & Done & Table~\ref{tab:mr-scenarios}; MR knowledge base \\
+\addlinespace
+A8 & Find real-world case studies & Documented failure cases added; a NESCOM ASCEND Tower case study follows when their data is provided & Partly & Section~\ref{sec:context} \\
+\addlinespace
+A9 & Present a small experiment with Qwen models & Prototype with local Qwen models shown at the re-defence; Qwen3 now generates, repairs and selects MRs in the repository & Done & Chapter~\ref{ch:iteration1} \\
+\addlinespace
+\multicolumn{5}{l}{\emph{Raised at the proposal re-defence}} \\
+A10 & Conduct more research on validation checks & Validation checks reviewed and a layered quality gate designed; MR-level checks (syntax, executability, frame condition) implemented with a repair loop; image-level checks in Iteration 2 and FYP-2 & Partly & Section~\ref{sec:validation-research} \\
+\addlinespace
+A11 & Determine the best approach to evaluate generated outputs & Evaluation protocol defined for MRs, follow-ups, violations and the fine-tuned model; calibration sample in Iteration 2 & Partly & Section~\ref{sec:validation-research}; Section~\ref{sec:success} \\
+\addlinespace
+A12 & Continue improving presentation skills & Rehearsal with the supervisor before each evaluation; first rehearsal held for Mid-1 & Open & Meeting of 13 Oct 2026 (Appendix~\ref{app:meetings}) \\
+\end{longtable}
+}
+
+\section{Iteration Strategy}
+The project follows an iterative and incremental strategy. Each iteration delivers a working, tested increment of the framework that is demonstrated at the corresponding evaluation, rather than a set of documents. The strategy is shaped by three requirements:
+\begin{itemize}
+    \item \textbf{Handbook stage requirements:} FYP-1 must contain at least two iterations, and about 45\% of the committed implementation should be complete by the FYP-1 final evaluation. Mid-1 requires a live prototype with a core module implemented; Final-1 requires a working core system covering the primary scenario end to end, with the comparison baseline measured.
+    \item \textbf{Dependency order:} each phase needs the output of the previous one. MR selection cannot be evaluated without a working model adapter and oracle, and fine-tuning cannot start until validated failing cases exist.
+    \item \textbf{Risk first:} the riskiest parts of the agentic loop, LLM-generated MRs and their validation, were built in Iteration~1, so that the design could be adjusted before generative image editing is added.
+\end{itemize}
+
+The five development phases presented at the re-defence are mapped onto four iterations, two in each semester, as shown in Table~\ref{tab:phase-map}.
+
+\begin{table}[h]
+\centering
+\caption{Mapping of development phases to iterations and evaluations}
+\label{tab:phase-map}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{2.5cm} >{\raggedright\arraybackslash}p{2.4cm}}
+\toprule
+\textbf{Iteration} & \textbf{Phase and content} & \textbf{Objectives} & \textbf{Evaluation} \\
+\midrule
+Iteration 1 (FYP-1, weeks 1--8) & Phase 1 -- Foundation (dataset loader, detector adapter, MR schema and knowledge base, transforms, MR oracle) and the first slice of Phase 2 (Qwen MR generation with validation and repair, MR clustering, RAG, contextual-bandit selection on a simulated reward) & O2, O3, O4, O5 (simulated), O7, O8 (run reports) & FYP-1 Mid \\
+\addlinespace
+Iteration 2 (FYP-1, weeks 9--16) & Phase 2 -- MT core: reward from real executions, fixed-order baseline, dataset-wide conventional baseline, VisDrone-trained YOLOv8n, scene understanding, test memory and the image-level part of the quality gate & O1, O5 (real reward), O6 (first checks), O7 & FYP-1 Final \\
+\addlinespace
+Iteration 3 (FYP-2, weeks 1--8) & Phase 3 -- Agentic layer: generative image editing and the complete validation gate with repair; Faster R-CNN and EF-DETR registered; start of Phase 4 & O6, O9 (start), O11 (start) & FYP-2 Mid \\
+\addlinespace
+Iteration 4 (FYP-2, weeks 9--16) & Phase 4 -- Fine-tuning and testing of the whole pipeline; Phase 5 -- domain transition to NESCOM ASCEND Tower data and custom detectors, and offline deployment on their GPU systems & O8, O9, O10, O11 & FYP-2 Final \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Iterations 1 and 2 together deliver modules M1--M7, M9 and M11 and the deterministic checks of M8, which we estimate at about 45\% of the committed implementation. Generative image editing is not started in FYP-1; it is the first item of Iteration 3. Week numbers follow the FYP-1 semester calendar, with Mid-1 in week 8 and Final-1 at the end of week 16.
+
+\section{Iteration 1 Plan}
+\textbf{Goal:} a live prototype that runs YOLOv8n on VisDrone-DET images through a detector adapter, executes metamorphic relations from a schema-checked knowledge base, lets a local Qwen model generate and repair new MRs, and selects which MR to run with a contextual bandit.
+
+\textbf{Selected features:}
+\begin{itemize}
+    \item \textbf{Dataset loader (M1):} VisDrone-DET images and annotations, with ignored regions (label 0), \emph{others} (label 11) and score-0 boxes filtered.
+    \item \textbf{Detector adapter (M2, first part):} a \texttt{DetectorLike} interface and a YOLOv8n wrapper with a configurable COCO-to-VisDrone class map, so that other detectors can be added without changing the oracle.
+    \item \textbf{MR schema and knowledge base (M5, first part):} a Pydantic MR schema (transform, parameter space, relation, comparison thresholds, applicability, rationale) and 8 predefined MRs, plus fixed VisDrone domain knowledge.
+    \item \textbf{Deterministic transforms (M7, first part):} eight transforms with box mapping (horizontal and vertical flip, rotation, shear, scale-and-pad, Gaussian blur, grayscale, brightness).
+    \item \textbf{MR oracle (M9, first part):} source detections mapped into the follow-up frame, one-to-one IoU matching, and a violation verdict from the MR's F1-agreement or recall-of-source threshold.
+    \item \textbf{LLM MR generation and repair (M5, M8 first part):} Qwen3 through Ollama proposes MRs; a validator checks syntax, executability and frame condition; a fix loop returns the errors to Qwen until the MR passes or stops improving.
+    \item \textbf{MR clustering (M5):} signatures and weighted Jaccard similarity, agglomerative clustering, and removal of near-duplicate generated MRs.
+    \item \textbf{Context, RAG and selection (M4 first part, M5, M6):} five image-context features from detections, a FAISS index over the domain knowledge and MRs, disjoint LinUCB over MRs with UCB1 or Thompson sampling over parameters, a hybrid mode in which Qwen chooses from the bandit's shortlist, and a random baseline. The reward is simulated in this iteration.
+    \item \textbf{Run store and reports (M10, M11 first part):} every selection step written to \texttt{steps.jsonl} with the policy state, and an HTML report for every run.
+\end{itemize}
+
+\textbf{Deliverables:} the working prototype on the \texttt{main} branch, this report (requirements and design baseline), and the automated test suite.
+
+\textbf{Evidence at FYP-1 Mid:} a live run of \texttt{scripts/run\_pipeline.py} with its HTML report; real YOLOv8n executions with verdicts; the generated, repaired and rejected MRs; the bandit, hybrid and random comparison on the simulated reward; and the test-suite result (Chapter~\ref{ch:testing}).
+
+\section{Iteration 2 Plan}
+\textbf{Goal:} the core metamorphic testing loop running end to end on real rewards, with the selection baselines and the conventional baseline measured.
+
+\textbf{Selected features:}
+\begin{itemize}
+    \item \textbf{Real reward provider (M6, M9):} a reward built from \texttt{ExecutionResult} (violation and agreement score), replacing the simulated provider behind the same interface.
+    \item \textbf{Fixed-order baseline (M6):} the third selection policy, so that bandit, random and fixed order are compared under an equal test budget.
+    \item \textbf{Conventional evaluation (M3):} per-class precision, recall, mAP@0.5 and mAP@0.5:0.95 on VisDrone-DET, with a VisDrone-trained YOLOv8n registered alongside the COCO model.
+    \item \textbf{Model registry (M2):} registry entries with format, class map and inference settings (I-REG), so that a second detector can be registered without code changes.
+    \item \textbf{Scene understanding (M4):} a structured scene description from a local Qwen VLM added to the detection-based context features.
+    \item \textbf{Test memory (M11):} one record per test case, decision and verdict (I-MEM), shared by all modules.
+    \item \textbf{Quality gate, first image-level checks (M8):} region-preservation and CLIP-based scenario checks for follow-up images, with thresholds calibrated on a first human-labelled sample.
+    \item \textbf{Failure profile (M9, M10):} violations summarised by MR, parameter and class.
+\end{itemize}
+
+\textbf{Deliverables:} the integrated core system, the measured selection and conventional baselines, the first validator-agreement result, and an updated report with the traceability matrix populated.
+
+\textbf{Evidence at FYP-1 Final:} an end-to-end demonstration of the loop on real rewards; a comparison of bandit, random and fixed-order selection; the per-class baseline table; and the gate's agreement with human review on the calibration sample.
+
+\section{Work Breakdown and Responsibilities}
+\label{sec:work-breakdown}
+Each member has primary ownership of one technical area, presented at the re-defence and listed in Table~\ref{tab:ownership}. Primary ownership means that the member makes the design decisions, implements and tests the area, and answers panel questions on it. Architecture, integration, offline deployment, quality assurance and the final defence remain shared team responsibilities.
+
+For Iteration~1 the areas were cut along the pipeline, so that each member owns one stage end to end and each stage could be built on its own branch: Adam the foundation that every stage uses, Saim the generation and validation of MRs, and Hanzlah their retrieval and selection. This allocation, which the supervisor agreed on 13~October 2026, differs from the module list shown at the re-defence, and is the allocation reflected in the repository.
+
+\begin{table}[h]
+\centering
+\caption{Primary technical ownership}
+\label{tab:ownership}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.3cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{2.3cm}}
+\toprule
+\textbf{Member and area} & \textbf{Responsibilities} & \textbf{Modules} \\
+\midrule
+Adam Afridi -- Foundation, execution and reporting & Configuration and schemas, VisDrone loader, detector adapter, MR knowledge base, transforms and executor, run reports, integration of the branches, offline deployment & M1, M2, M7, M9, M10 \\
+\addlinespace
+Saim Ali Abbasi -- MR generation and validation & Local Qwen client, prompts, MR generator, validator and fix loop, MR clustering, quality gate, test memory, fine-tuning pipeline, offline deployment & M5 (generation), M8, M11, M12 \\
+\addlinespace
+Hanzlah Hassan -- Retrieval, selection and evaluation & Image context features, RAG index, contextual bandit and parameter policy, Qwen selector, selection loop and metrics, conventional evaluation, model registry for further detectors, offline deployment & M3, M4, M5 (RAG), M6 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:task-allocation} shows the tasks assigned to each member in the two FYP-1 iterations. The stages are connected through the shared schemas in \texttt{core/schemas.py}: the MR schema links Saim's generator to Hanzlah's selector and Adam's executor, and \texttt{ExecutionResult} carries the executor's verdict back to the selection loop.
+
+\begin{table}[h]
+\centering
+\caption{Task allocation in FYP-1}
+\label{tab:task-allocation}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Member} & \textbf{Iteration 1 (done)} & \textbf{Iteration 2} \\
+\midrule
+Adam Afridi & Project scaffold and configuration; MR, detection and result schemas; VisDrone loader; YOLOv8n wrapper and class map; knowledge base and 8 seed MRs; transforms and executor; HTML run reports and \texttt{run\_pipeline.py}; merging the three branches & VisDrone-trained YOLOv8n; more deterministic transforms (fog, JPEG, noise, occlusion); failure-profile reports \\
+\addlinespace
+Saim Ali Abbasi & Ollama client with retries; prompt templates; MR generator and reply parser; validator and quality-aware fix loop; MR signatures and clustering; generation pipeline and scripts & Image-level quality-gate checks and the human calibration sample (M8); test memory (M11) \\
+\addlinespace
+Hanzlah Hassan & Context features; RAG index; disjoint LinUCB and eligibility; parameter policy and simulated reward; Qwen selector; selection loop, run store, metrics and \texttt{run\_select.py} & Real reward provider; fixed-order baseline; per-class mAP baseline (M3); model registry (M2); VLM scene description (M4) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+In FYP-2, Adam extends the transformation engine with generative editing and writes the dataset adapter for the NESCOM ASCEND Tower data once it is provided; Hanzlah registers Faster R-CNN, EF-DETR and the custom detectors and leads the cross-model failure analysis; and Saim completes the validation gate with repair and builds the fine-tuning pipeline (M12). All three members share the offline deployment on the NESCOM ASCEND Tower GPU systems.
+
+\section{Progress Against Plan}
+\label{sec:progress}
+Iteration~1 was developed in the repository at \path{github.com/adam-afridix/agentic-metamorphic-testing}. Each member worked on a feature branch (\path{feat/adam-foundation}, \path{feat/saim-generation}, \path{feat/hanzlah-selection}, \path{feat/run-report}), and the branches were merged into \texttt{main}; the Mid-1 baseline is commit \texttt{39923ad}. The history has 29 commits: 15 by Adam, 8 by Saim and 6 by Hanzlah. Table~\ref{tab:progress} compares the planned Iteration~1 milestones with their status at that commit.
+
+\begin{table}[h]
+\centering
+\caption{Iteration 1 progress against plan (\texttt{main} at \texttt{39923ad})}
+\label{tab:progress}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{4.4cm}}
+\toprule
+\textbf{Milestone} & \textbf{Status} & \textbf{Evidence} \\
+\midrule
+Proposal approved & Done (5 Oct 2026) & Re-defence result \\
+\addlinespace
+Dataset loader (M1) & Done for VisDrone-DET; other formats open & \texttt{core/visdrone.py}; \texttt{d0b17ea} \\
+\addlinespace
+Detector adapter (M2) & Done for YOLOv8n with class map; multi-model registry open & \texttt{core/detector.py}; \texttt{62341d8} \\
+\addlinespace
+Conventional evaluation (M3) & Not started; moved to Iteration~2 & -- \\
+\addlinespace
+Context features (M4, first part) & Done: five features from detections; VLM description open & \texttt{bandit/context.py}; \texttt{88c7601} \\
+\addlinespace
+MR schema, knowledge base and seed MRs (M5) & Done: 8 predefined MRs & \texttt{core/schemas.py}, \texttt{data/knowledge/}; \texttt{a784ee8}, \texttt{19bbfa2} \\
+\addlinespace
+LLM MR generation, repair and clustering (M5, M8) & Done (planned for Iteration~2) & \texttt{generation/}, \texttt{clustering/}; \texttt{1be5797}, \texttt{641f407}, \texttt{b2ac186} \\
+\addlinespace
+RAG index (M5) & Done (planned for Iteration~2) & \texttt{rag/}; \texttt{e67fbd5} \\
+\addlinespace
+Contextual-bandit selection (M6) & Done on a simulated reward; real reward and fixed-order baseline open & \texttt{bandit/}, \texttt{selection/}; \texttt{dcfdbe2}, \texttt{c397a75}, \texttt{c168ee8}, \texttt{244ea34} \\
+\addlinespace
+Deterministic transforms (M7) & Done: 8 transforms with box mapping & \texttt{core/transforms.py}; \texttt{cc42c47} \\
+\addlinespace
+MR oracle (M9) & Done & \texttt{core/executor.py}; \texttt{cc42c47} \\
+\addlinespace
+Run reports (M10) & Done: HTML report per run & \texttt{reporting/}; \texttt{f29d691}, \texttt{a2ee0b0} \\
+\addlinespace
+Run store (M11, first part) & Done; shared test memory open & \texttt{selection/store.py}; \texttt{244ea34} \\
+\addlinespace
+Automated tests & Done: 200 tests, 193 pass and 7 skip without data & Chapter~\ref{ch:testing} \\
+\addlinespace
+Requirements and design baseline (this report) & Done & Chapters 4 and 5 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Delays, Deviations and Recovery Plan}
+\subsection*{Delays}
+The rejection at the first proposal defence delayed approval by about three weeks, from 14 September to 5 October 2026, which reduced the time available for Iteration~1. The team recovered by working in parallel on three branches joined only through the shared schemas, which were written first. One Iteration~1 item slipped: the dataset-wide conventional baseline (M3). It needs VisDrone-trained weights to be meaningful, because the COCO model cannot detect three of the ten classes. It moves to Iteration~2, where Hanzlah owns it, with the VisDrone-trained YOLOv8n as its first deliverable. In exchange, LLM MR generation, RAG and bandit selection, planned for Iteration~2, were delivered early.
+
+\subsection*{Deviations from the Original Proposal}
+The following changes were made after the first proposal defence, in response to the panel's feedback, and were approved at the re-defence or agreed with the supervisor afterwards. Any further change to scope, schedule or architecture will be recorded and approved by the supervisor before it is acted upon.
+\begin{itemize}
+    \item \textbf{Domain:} narrowed from general computer-vision models to UAV aerial surveillance, developed on VisDrone-DET and moved to the NESCOM ASCEND Tower data in FYP-2.
+    \item \textbf{Models:} YOLOv8n is the first reference MUT, not the only one. The framework tests multiple detectors, including NESCOM ASCEND Tower custom models, through a model registry and adapter.
+    \item \textbf{Deployment target:} the framework is deployed on the NESCOM ASCEND Tower offline GPU systems, not only on the development workstation.
+    \item \textbf{Tasks:} detection is fully implemented and evaluated; segmentation, classification and tracking are supported only through the model adapter interface.
+    \item \textbf{Fine-tuning:} added as a committed objective (O9, Phase 4) instead of an extension.
+    \item \textbf{Validation research:} added as research question Q5 after the re-defence, and the validation gate was redesigned as a layered gate.
+    \item \textbf{Iterations:} the four-iteration plan of the original proposal was reorganised into the five phases presented at the re-defence, mapped onto four iterations (Table~\ref{tab:phase-map}).
+    \item \textbf{Iteration~1 content and ownership:} MR generation, RAG and selection were brought forward and the conventional baseline moved back, and module ownership was re-cut along the pipeline (Section~\ref{sec:work-breakdown}).
+    \item \textbf{Local LLM runtime:} Qwen3-4B is served by Ollama on the development machine, which keeps the models offline and lets the model be swapped through \texttt{config.yaml}.
+\end{itemize}
+
+\subsection*{Schedule Risks}
+The main risks to the plan, presented at the re-defence, and their mitigations are listed below. The full risk register is given in Section~\ref{sec:risks}.
+\begin{itemize}
+    \item \textbf{Invalid MRs:} generated MRs are checked for syntax, executability and frame condition, repaired by Qwen when they fail, and a sample is reviewed by humans.
+    \item \textbf{The simulated reward does not reflect real faults:} it is replaced by a reward from real executions in Iteration~2; the bandit and loop do not change, because the reward provider is a separate interface.
+    \item \textbf{Generative edits change the scene semantics:} the semantic gate rejects such cases, and the framework falls back to deterministic transformations so that testing can continue.
+    \item \textbf{High compute cost:} detections and context features are computed once per image and reused, each run has a configurable number of steps, and Qwen calls fall back to the bandit's choice when they fail.
+    \item \textbf{Fine-tuning does not improve accuracy:} the result is reported as found. The ratio of follow-up to original training images and the choice of failure types are adjusted, and no accuracy claim is made without held-out evidence.
+    \item \textbf{NESCOM ASCEND Tower data, models or systems are not available in time:} development and the first evaluation use VisDrone-DET and public detectors, so only Phase 5 depends on the collaborators.
+    \item \textbf{Custom detectors use an unsupported format or class set:} the adapter accepts several formats and a class-map file; an inference-only package is tested as a black box.
+\end{itemize}
+
+\section{Mid-evaluation Action Register}
+\begin{tabularx}{\textwidth}{llX}
+\toprule ID & Status & Evidence and required action \\
+\midrule ME-01 & Pending & Obtain the dated panel or supervisor record, transcribe each action, and record owner, due date, closure evidence and confirmation. \\
+\bottomrule
+\end{tabularx}
+\reporttodo{TODO-FEEDBACK-001}{Obtain the actual mid-evaluation corrections and map them to verified changes.}

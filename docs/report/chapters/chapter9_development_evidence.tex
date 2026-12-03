@@ -1,0 +1,168 @@
+\chapter{Project Management and Development Evidence}
+\label{ch:evidence}
+
+The original contribution records and milestones below apply to the mid-evaluation baseline. The final evidence update at the end of the chapter identifies subsequent changes. Team confirmation is required for updated per-person attribution.
+
+This chapter is the Mid-1 evidence pack required by the handbook: what exists, what does not, who owns which technical area, what the repository shows, and which risks remain.
+
+\section{Work Completed}
+\begin{itemize}
+    \item Problem, domain and scope rewritten after the 14 September 2026 rejection, agreed in meetings with the supervisor and with the NESCOM ASCEND Tower supervisor, Dr.\ Rabnawaz, and approved at the 5 October 2026 re-defence.
+    \item Four base papers reviewed; validation-check research added as Q5 (Chapter~2).
+    \item Requirements baselined with identifiers, acceptance checks and a traceability matrix linked to the code (Chapter~4).
+    \item Design baseline written as contracts, decisions and processes, with ten design diagrams (Chapters 4, 5 and 10).
+    \item Iteration plan, action register and member ownership recorded (Chapter~3 and Appendix~\ref{app:action-register}).
+    \item Iteration~1 implemented in the repository: dataset loader, YOLOv8n adapter, MR schema and knowledge base, 8 transforms, MR oracle, Qwen MR generation with validation and repair, MR clustering, RAG, contextual-bandit selection, run store and HTML reports (Chapter~\ref{ch:iteration1}).
+    \item 200 automated tests, of which 193 pass and 7 are skipped without data (Chapter~\ref{ch:testing}).
+    \item This FYP-1 mid-report written in the official LaTeX template.
+\end{itemize}
+
+\section{Work Remaining}
+\begin{itemize}
+    \item Iteration~2: real reward from executions, fixed-order baseline, per-class mAP baseline with a VisDrone-trained YOLOv8n, model registry, VLM scene description, test memory, first image-level gate checks and the human calibration sample.
+    \item Fix the open defects D-01 to D-05 (Table~\ref{tab:defects}).
+    \item Keep the design diagrams (Appendix~\ref{app:diagrams}) in step with the code as Iteration~2 changes the design.
+    \item FYP-2: generative editing, repair cycle, Faster R-CNN and EF-DETR, the NESCOM ASCEND Tower dataset adapter (the dataset has not been provided yet) and custom detectors, fine-tuning of white-box models, and deployment on the NESCOM ASCEND Tower offline GPU systems.
+\end{itemize}
+
+\section{Individual Responsibilities}
+Primary ownership for Iteration~1 follows the pipeline split of Table~\ref{tab:ownership}:
+\begin{itemize}
+    \item \textbf{Adam Afridi} --- foundation, execution and reporting: M1, M2, M7, M9, M10, and integration of the branches.
+    \item \textbf{Saim Ali Abbasi} --- MR generation and validation: M5 (generation), M8, and later M11 and M12.
+    \item \textbf{Hanzlah Hassan} --- retrieval, selection and evaluation: M4, M5 (RAG), M6, and later M3 and the model registry.
+\end{itemize}
+Architecture, integration, offline deployment, ethics and the defence remain shared.
+
+\section{Contribution of Each Team Member}
+Table~\ref{tab:contrib} lists what each member committed to the repository. Commit counts include Adam's merge and integration commits.
+
+\begin{table}[h]
+\centering
+\caption{Contribution evidence from the repository}
+\label{tab:contrib}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.8cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{1.6cm} >{\raggedright\arraybackslash}p{3.6cm}}
+\toprule
+\textbf{Member} & \textbf{Owned code} & \textbf{Commits} & \textbf{Branch} \\
+\midrule
+Adam Afridi & \path{core/}, \path{knowledge/}, \path{reporting/}; scaffold and merges & 15 & \path{feat/adam-foundation} \\
+\addlinespace
+Saim Ali Abbasi & \path{generation/}, \path{clustering/} & 8 & \path{feat/saim-generation} \\
+\addlinespace
+Hanzlah Hassan & \path{rag/}, \path{bandit/}, \path{selection/} & 6 & \path{feat/hanzlah-selection} \\
+\addlinespace
+All & Re-defence presentation, this report, action register & -- & Slides; Chapters 1--3 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Repository and Version Control Evidence}
+\begin{itemize}
+    \item \textbf{Remote:} \path{https://github.com/adam-afridix/agentic-metamorphic-testing}.
+    \item \textbf{Branching:} one feature branch per member (\path{feat/adam-foundation}, \path{feat/saim-generation}, \path{feat/hanzlah-selection}) plus \path{feat/run-report}, each merged into \texttt{main} with a merge commit.
+    \item \textbf{Mid-1 baseline:} \texttt{main} at \texttt{39923ad} (merge of the run-report branch). This commit is tagged \texttt{mid1} at the Mid-1 evaluation, and \texttt{final1} follows at FYP-1 Final.
+    \item \textbf{What is not in git:} the VisDrone images, \texttt{yolov8n.pt} and run outputs are excluded by \texttt{.gitignore}, for licence and size reasons.
+\end{itemize}
+Appendix~\ref{app:repository} gives the full commit log and the source tree.
+
+\section{Milestones and Commit Evidence}
+\begin{table}[h]
+\centering
+\caption{Milestones}
+\label{tab:milestones}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Milestone} & \textbf{Date} & \textbf{Evidence} \\
+\midrule
+Proposal defence (rejected) & 14 Sep 2026 & Panel email; actions A1--A9 \\
+Proposal re-defence (approved) & 5 Oct 2026 & Panel email; prototype demonstration \\
+Iteration~1 foundation & 15 Oct 2026 & \texttt{0447f36} -- \texttt{cc42c47} (Adam) \\
+MR generation and clustering & 15 Oct 2026 & \texttt{7aceb26} -- \texttt{8d335ee} (Saim) \\
+RAG and selection & 15 Oct 2026 & \texttt{e67fbd5} -- \texttt{244ea34} (Hanzlah) \\
+Branches merged; run reports & 15 Oct 2026 & \texttt{f3e92ad}, \texttt{52908ce}, \texttt{3696f36}, \texttt{39923ad} \\
+Requirements and design baseline & Mid-1 (this report) & Chapters 4 and 5 \\
+Core loop with real reward and baselines & FYP-1 Final & Iteration~2 plan \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+All 29 commits were pushed on 15 October 2026. Each member developed and tested his stage locally against the shared schemas and pushed it as a sequence of small commits, one per component, before the branches were merged. From Iteration~2 the team commits to the shared repository as work progresses, at least weekly per member, so that the history also shows the timeline of the work.
+
+\section{Tools and Tool-Assisted Development}
+\label{sec:tools}
+Generative AI was used in two different roles, which are disclosed separately. First, open models are \emph{components of the system}: Qwen3-4B, run locally through Ollama, generates, repairs and selects MRs, and the MiniLM sentence-embedding model encodes the RAG snippets. Their outputs are test artefacts that pass through the validator and the oracle; they never set a verdict. They are listed in Table~\ref{tab:deps}. Second, AI assistants were used \emph{to help build the project and this report}, as listed in Table~\ref{tab:ai-disclosure}.
+
+\begin{table}[h]
+\centering
+\caption{AI assistants used in development and in this report}
+\label{tab:ai-disclosure}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{1.6cm}}
+\toprule
+\textbf{Tool} & \textbf{Used for} & \textbf{How the output was checked} & \textbf{Members} \\
+\midrule
+ChatGPT, Claude, Grok & Help with repository code: explaining library APIs (Ultralytics, FAISS, Ollama), suggesting implementations and tests, and debugging & Code reviewed by its owner before committing; every module covered by the automated tests (Table~\ref{tab:repo-tests}); each member can explain his own code line by line & All \\
+\addlinespace
+ChatGPT, Claude, Grok & Limited help with the wording and layout of the re-defence slides & Content written by the team; every claim checked against the cited papers & All \\
+\addlinespace
+Cursor agent (Claude models) & Drafting and editing the LaTeX of this report; TikZ code for the design diagrams; checking bibliographic details by web search; comparing the report text with the repository, the slides and the panel emails & Every factual claim checked against the cited paper, the repository code, the test run or the panel emails; diagrams compiled and inspected page by page & All \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+No AI tool produced an experimental result: all numbers in this report come from the repository, the test run or the cited papers. Each member can explain the code and sections he owns (Table~\ref{tab:contrib}) without the tool. The same list will be carried into the FYP-1 Final disclosure sheet (handbook Form~13).
+
+\section{External Components and Dependencies}
+The executable dependencies are those in Table~\ref{tab:deps}. Python libraries are pinned by version range in \texttt{requirements.txt}; PyTorch is installed separately for the local CUDA version. No paid or cloud AI API is used.
+
+\section{Risks and Mitigation}
+\label{sec:risks}
+\begin{table}[h]
+\centering
+\caption{Risk register (summary)}
+\label{tab:risks}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{1.6cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Risk} & \textbf{Level} & \textbf{Mitigation} \\
+\midrule
+Invalid generated MRs & High & Validator, repair loop and human sample (A10, A11) \\
+Simulated reward does not reflect real faults & High & Real reward provider in Iteration~2 behind the same interface \\
+Generative edits change semantics & High & Layered gate; fallback to deterministic MRs \\
+6\,GB GPU / high compute cost & High & Detections cached per image; small local LLM; configurable steps \\
+COCO YOLOv8n misses three VisDrone classes & Medium & VisDrone-trained YOLOv8n in Iteration~2 (D-02) \\
+Fine-tuning does not improve mAP & Medium & Report as found; separate SC4 from SC5 \\
+NESCOM ASCEND Tower data late or in a different format & Medium & Develop on VisDrone; dataset adapter (FR-M1-04) \\
+Custom detectors are inference-only or in an unsupported format & Medium & Black-box adapter (FR-M2-07); skip fine-tuning for that model \\
+Findings on VisDrone do not transfer to the target domain & Medium & Re-baseline each model on its own data; re-parameterise MRs \\
+Air-gapped install fails on their GPU systems & Medium & Offline bundle; rehearsal with network off (AC-8) \\
+Unfair model comparison (different thresholds or calibration) & Medium & Record settings per model; report them with each comparison \\
+Commit history concentrated in one day & Medium & Weekly commits per member from Iteration~2; live code walk-through at evaluations \\
+Gate disagrees with humans & Medium & Calibrate thresholds; keep Inconclusive \\
+Licence / provenance gap & Low & Record VisDrone and weight sources; no public raw sponsor frames \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Security and Privacy Considerations}
+UAV frames can contain identifiable people and plates. Processing is local. The project does not attempt re-identification. Generated images are labelled synthetic. Licences of VisDrone, YOLOv8, Qwen and the embedding model are recorded before any public demo artefact is released.
+
+NESCOM ASCEND Tower data and custom models are expected to be sensitive. The access conditions agreed with Dr.\ Rabnawaz are: the data and models stay on their offline systems and are processed there by the team; nothing is copied to personal machines or to the public repository; generated images and reports stay on their storage; and any figure or screenshot used in a report is approved by them first. The team will also follow any clearance or non-disclosure conditions they add when the data is provided.
+
+\section{Current Limitations}
+\begin{itemize}
+    \item The bandit is trained on a simulated reward, so its results show learning, not real fault discovery.
+    \item Only one detector (the COCO-trained YOLOv8n with a class map) is registered, and it cannot detect van, tricycle or awning-tricycle.
+    \item There is no conventional mAP baseline yet.
+    \item MR validation is static: it checks that an MR is well formed and executable, not that it is a good test; image-level checks are not built.
+    \item Segmentation, classification and tracking are interface-only.
+    \item NESCOM ASCEND Tower models and datasets have not been executed, and their offline GPU systems have not been accessed.
+\end{itemize}
+
+\section{Evidence after the mid-report}
+The main2 revision \texttt{abae631} integrates the workspace and portable tooling. Commits \texttt{058b31f}, \texttt{78d6fdc} and \texttt{fe7d8ef} introduced per-image generation, an ensemble and a local judge. Commits \texttt{addb6b1} through \texttt{9cc3ae5} added the mask and editing routes and scenario review. The baseline remains available from \texttt{39923ad}; local refs also retain the former foundation, selection, generation and reporting branches. The audit used checked-out source and local Git history. It did not establish remote review approval.
+
+Student-written logic covers schema checks, prompting, routing, annotation transformation and persistence. Ollama serves support VLMs and text LLMs. OneFormer, FLUX Fill and InstructPix2Pix supply external model capabilities. OpenCV, Pillow, Pydantic and the diffusers stack provide dependencies. A future MUT supplies detector predictions and must be identified separately. Local execution reduces external data transfer. Run artifacts may store images and reasoning and need controlled handling. Verify checkpoint terms and dataset redistribution permissions before sharing. This report update used Codex for evidence review and draft preparation; team review and disclosure of other development assistance remain pending.
+\reporttodo{TODO-DOC-003}{Confirm contribution ownership, model and dataset provenance, AI disclosure, and meeting records with the team.}

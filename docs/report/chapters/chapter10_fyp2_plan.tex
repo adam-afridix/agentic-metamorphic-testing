@@ -1,0 +1,120 @@
+\chapter{FYP-2 Continuation Plan}
+\label{ch:fyp2}
+
+\section{FYP-1 recovery and FYP-2 entry criteria}
+Before final evaluation, restore the reference detector path, conventional baseline, real-reward campaign and first gate agreement evidence. Confirm a buildable demonstration on the evaluator machine, update the action register and reconcile the approved implementation denominator. These commitments remain FYP-1 unless a supervisor approves a scope revision. The original continuation plan below is retained as the agreed planning baseline. Current code includes standalone generative routes and preliminary scenario review, so Iteration~3 should integrate these with verified labels, repair and a detector scoring gate. Iteration~4 requires target-domain access and an offline rehearsal. Source-grouped splits, pinned manifests, side-by-side model results and a network-disabled replay define exit evidence. Target hardware, datasets and custom models require collaborator confirmation.
+
+FYP-1 finishes the foundation and the MT core (Phases 1--2) on the public development domain. FYP-2 finishes the agentic generation and validation loop, adds further detectors, moves the framework to the NESCOM ASCEND Tower datasets and custom models, fine-tunes white-box models, and deploys everything on the collaborators' offline GPU systems (Phases 3--5). About 45\% of the committed implementation is planned to exist by FYP-1 Final.
+
+\section{Remaining Scope}
+Still inside the approved scope, and not completed in Iteration 1:
+\begin{itemize}
+    \item Conventional per-class mAP baseline with a VisDrone-trained YOLOv8n (M3).
+    \item VLM scene records and region masks (M4).
+    \item Real reward from executions and the fixed-order baseline (M6).
+    \item Shared test memory (M11).
+    \item Layered quality gate, repair and human calibration (M8).
+    \item Generative follow-ups in the product loop (M7 remainder).
+    \item Failure-profile reports, review UI and side-by-side model comparison (M9, M10).
+    \item Faster R-CNN and EF-DETR, and the NESCOM ASCEND Tower custom detectors, in the model registry (M2, O11). The NESCOM ASCEND Tower dataset has not been provided yet, so its adapter is written when the data arrives.
+    \item A dataset adapter, class ontology and re-parameterised MRs for that data, written once it is provided (M1, M5, O10).
+    \item Fine-tuning and leakage-safe comparison for models whose weights are available (M12, O9).
+    \item Offline deployment on the NESCOM ASCEND Tower GPU systems (O10).
+\end{itemize}
+Still out of scope: certifying a model as safe, cloud APIs, video tracking evaluation, training a detector from scratch, and retraining inference-only models.
+
+\section{Remaining Modules and Features}
+\begin{table}[h]
+\centering
+\caption{Remaining modules after Iteration 1}
+\label{tab:remaining}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Module} & \textbf{Iteration} & \textbf{Feature still to build} \\
+\midrule
+M2, M3, M4, M6, M8, M10, M11 & Iteration 2 (FYP-1) & Registry, mAP baseline, VLM scene record, real reward and fixed order, first image-level gate checks, failure profile, test memory \\
+M7, M8, M12, M2 & Iteration 3 (FYP-2) & Generative editing, repair, fine-tune export, Faster R-CNN and EF-DETR \\
+M1, M2, M5, M10, deployment & Iteration 4 (FYP-2) & NESCOM ASCEND Tower adapter, custom detectors, MR re-parameterisation, model comparison, offline install \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Remaining Iterations}
+\begin{itemize}
+    \item \textbf{Iteration 2 / FYP-1 Final:} primary scenario end to end on the reference MUT; selection baselines measured; first gate-agreement number.
+    \item \textbf{Iteration 3 / FYP-2 Mid:} generative edits in the loop with repair; Faster R-CNN and EF-DETR registered and compared with YOLOv8n on VisDrone; start of fine-tuning.
+    \item \textbf{Iteration 4 / FYP-2 Final:} domain transition to NESCOM ASCEND Tower data and custom detectors; cross-model failure profiles; fine-tuning comparison (SC5) for white-box models; offline deployment and run on their GPU systems (SC7, SC8).
+\end{itemize}
+
+\section{Implementation Plan}
+Work stays behind the four contracts (I-PRED, I-REG, I-MR, I-MEM), so that members can work in parallel and new models and datasets can be added by configuration:
+\begin{enumerate}
+    \item Freeze the Iteration~1 schemas and do not break stored campaigns.
+    \item Add the real reward provider and the fixed-order policy behind the existing \texttt{RewardProvider} and \texttt{SelectionLoop} interfaces, and the VLM scene record next to the context features (Hanzlah).
+    \item Add gate stages as a list of functions that each return accept, reject or inconclusive (Saim).
+    \item Turn on generative M7 in the product loop only after the gate has a calibration sample.
+    \item Add an ONNX or TorchScript adapter and register Faster R-CNN and EF-DETR; run the same campaign on all three public models (Hanzlah).
+    \item When NESCOM ASCEND Tower data is available, write its dataset adapter and class ontology (Adam), re-parameterise MR preconditions and tolerances, and re-baseline each custom model on its own data before any metamorphic campaign.
+    \item Export violating cases with source-level grouping before any training run, only for white-box models (Saim, AC-7).
+\end{enumerate}
+
+\section{Testing and Validation Plan}
+\begin{itemize}
+    \item AC-3 and AC-6: rejected images never become Violations; agreement (Cohen's kappa) with human labels.
+    \item AC-5: unique validated violations per 100 executions for bandit, random and fixed-order selection.
+    \item AC-7: leakage test on the fine-tuning manifest.
+    \item AC-9: the same campaign on two or more models; unmappable models rejected.
+    \item SC1 and SC2: MR validity and gate pass rate on the agreed sample.
+    \item SC5: mAP on held-out follow-ups and on the original split, before and after fine-tuning, per white-box model.
+    \item SC7: offline install and run on a GPU system at NESCOM ASCEND Tower with the network disabled.
+    \item SC8: side-by-side failure profiles of the public and custom detectors, with thresholds reported.
+\end{itemize}
+
+\section{Deployment Plan}
+The target environment is the NESCOM ASCEND Tower offline GPU systems. They are assumed to be air-gapped, so deployment must not depend on any download. Figure~\ref{fig:deployment} shows the two environments and the one-way transfer between them.
+
+\begin{figure}[!htbp]
+\centering
+\input{chapters/diagrams/d10_deployment}
+\caption{Deployment diagram: development workstation and NESCOM ASCEND Tower offline GPU system}
+\label{fig:deployment}
+\end{figure}
+\begin{enumerate}
+    \item \textbf{Offline bundle:} a pinned Python environment (wheel files for all dependencies, including a PyTorch build that matches their CUDA driver), the framework source, and a weights folder with SHA-256 hashes for the reference and support models (YOLOv8n, Qwen, CLIP, the image editor).
+    \item \textbf{Transfer:} the bundle is moved to their systems by the approved method (for example removable media), and the hashes are checked after transfer.
+    \item \textbf{Configuration:} registry entries and class maps for their custom detectors, their dataset adapter and ontology, and device settings for their GPUs. Their weights and data are never copied to the team's machines.
+    \item \textbf{Rehearsal:} the full install is rehearsed first on the development PC with the network unplugged (AC-8).
+    \item \textbf{Run on their systems:} a deterministic campaign first, then the full campaign, operated by the team together with an operator at NESCOM ASCEND Tower (UC-10).
+    \item \textbf{Handover:} a README, a configuration guide for adding further models and datasets, licence and provenance notes, and instructions for reading a campaign folder.
+\end{enumerate}
+The GPU model, memory, operating system, CUDA version and container policy of the NESCOM ASCEND Tower systems are recorded at the first access visit. The bundle therefore carries PyTorch wheels for more than one CUDA version, so that the build matching their driver can be installed on site.
+
+\section{Tentative Timeline}
+\begin{table}[h]
+\centering
+\caption{Tentative remaining timeline}
+\label{tab:timeline}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.8cm} >{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Window} & \textbf{Iteration} & \textbf{Exit evidence} \\
+\midrule
+FYP-1 weeks 9--16 & Iteration 2 & End-to-end loop; AC-5 first table; AC-6 sample \\
+FYP-2 weeks 1--8 & Iteration 3 & Generative loop; repair statistics; second detector compared; fine-tune dataset \\
+FYP-2 weeks 9--16 & Iteration 4 & NESCOM ASCEND Tower run on their GPU systems; SC5, SC7, SC8; final report \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Week numbers follow the FYP-2 semester calendar, with Mid-2 in week 8 and Final-2 at the end of week 16. Access to the NESCOM ASCEND Tower systems is planned from FYP-2 week 9, after their dataset has been provided and the data-access conditions of Section~\ref{sec:risks} are in place.
+
+\section{Expected Final Deliverables}
+\begin{itemize}
+    \item A deployable offline framework, installed and run on the NESCOM ASCEND Tower GPU systems, that runs UC-03, UC-04, UC-05, UC-07, UC-09 and UC-11.
+    \item A model registry with the reference YOLOv8n, Faster R-CNN, EF-DETR, and the NESCOM ASCEND Tower custom detectors.
+    \item A documented MR knowledge base for the development domain and the target domain, and the three selection policies.
+    \item A measured evaluation: MR validity, gate agreement, fault finding under an equal budget, cross-model failure profiles, and fine-tuning mAP change.
+    \item Source, offline install bundle, licence and provenance notes, and this report at its approved version.
+    \item Each member able to defend the modules in Table~\ref{tab:ownership}.
+\end{itemize}

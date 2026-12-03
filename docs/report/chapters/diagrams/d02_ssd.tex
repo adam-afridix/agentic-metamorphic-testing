@@ -1,0 +1,34 @@
+\begin{tikzpicture}[
+    msg/.style={mmarr},
+    ret/.style={mmret},
+    mtext/.style={font=\scriptsize, above, inner sep=1.5pt},
+    frame/.style={draw, thin}
+]
+% Lifeline heads
+\pic at (2.0,0.25) {mmactor};
+\node[font=\scriptsize, align=center] at (2.0,-0.25) {:ML / CV engineer};
+\node[mmbox, minimum width=3.2cm, minimum height=0.7cm, font=\scriptsize] (sys) at (11.0,0.35) {:Metamorph system};
+\draw[dashed] (2.0,-0.5) -- (2.0,-10.4);
+\draw[dashed] (11.0,0.0) -- (11.0,-10.4);
+
+% Messages
+\draw[msg] (2.0,-1.0) -- node[mtext] {1: startCampaign(config, MUT ids, dataset, budget $B$)} (11.0,-1.0);
+\draw[ret] (11.0,-1.6) -- node[mtext] {2: campaign\_id, baselines per MUT} (2.0,-1.6);
+
+% Loop frame
+\draw[frame] (1.2,-2.0) rectangle (12.4,-7.6);
+\node[draw, fill=white, font=\scriptsize, anchor=north west, inner sep=2pt] at (1.2,-2.0) {loop [budget $B$ remaining]};
+\draw[ret] (11.0,-2.9) -- node[mtext] {3: progress(step, MR, verdict per MUT)} (2.0,-2.9);
+
+% Opt frame
+\draw[frame] (1.5,-3.5) rectangle (12.1,-5.7);
+\node[draw, fill=white, font=\scriptsize, anchor=north west, inner sep=2pt] at (1.5,-3.5) {opt [case flagged for review]};
+\draw[msg] (11.0,-4.4) -- node[mtext] {4: reviewRequest(source, follow-up, MR, gate scores)} (2.0,-4.4);
+\draw[msg] (2.0,-5.2) -- node[mtext] {5: submitLabel(MR valid?, accept / reject / uncertain)} (11.0,-5.2);
+
+\draw[ret] (11.0,-6.6) -- node[mtext] {6: runError(step) \ \textit{(MUT or model-service failure, not a violation)}} (2.0,-6.6);
+
+\draw[ret] (11.0,-8.3) -- node[mtext] {7: campaignComplete(summary)} (2.0,-8.3);
+\draw[msg] (2.0,-9.1) -- node[mtext] {8: requestReport(campaign\_id)} (11.0,-9.1);
+\draw[ret] (11.0,-9.9) -- node[mtext] {9: report (metrics, gate statistics, failure profiles per MUT)} (2.0,-9.9);
+\end{tikzpicture}

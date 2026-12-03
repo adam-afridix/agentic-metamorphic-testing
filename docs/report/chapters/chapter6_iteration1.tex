@@ -1,0 +1,182 @@
+\chapter{Iteration 1: Design and Implementation}
+\label{ch:iteration1}
+
+Iteration~1 delivers the foundation of the framework and the first slice of the metamorphic-testing core (Table~\ref{tab:phase-map}). The implementation is the Python package \texttt{amt} in the repository \url{https://github.com/adam-afridix/agentic-metamorphic-testing}, at commit \texttt{39923ad} on \texttt{main}. It runs YOLOv8n on VisDrone-DET images, executes metamorphic relations against the detector, lets a local Qwen model generate and repair new MRs, groups similar MRs, and learns which MR to run on which kind of image. This chapter describes what was built, how it is run, and the main technical decisions.
+
+\section{Iteration Objectives}
+\begin{itemize}
+    \item Store predefined MRs in a validated schema and load the VisDrone domain knowledge (O2, FR-M5-01).
+    \item Execute deterministic MRs with automatic box mapping and an MR-based oracle (O3, O7, AC-2, AC-4).
+    \item Generate new MRs with a local LLM, validate them, repair failures and remove near-duplicates (O4, FR-M5-03).
+    \item Select MRs and their parameters with a contextual bandit and compare it with random selection (O5, first version).
+    \item Persist every selection step and produce a report for every run (O8, FR-M11-01).
+    \item Keep the detector behind an interface, so that Faster R-CNN, EF-DETR and later custom detectors can be added without changing the oracle (O11, FR-M2-01).
+\end{itemize}
+
+Generative image editing, the image-level quality gate, the conventional mAP baseline, fine-tuning, the NESCOM ASCEND Tower dataset adapter and deployment on their systems are outside this iteration.
+
+\section{Selected Use Cases / Features}
+\begin{itemize}
+    \item UC-01 (register models and dataset), through \texttt{config.yaml}: dataset folder, YOLO weights, class map and inference settings.
+    \item UC-02 (configure campaign), through command-line options of the run scripts: number of generated MRs, steps, images, policy, exploration weight and seed.
+    \item UC-04 (run metamorphic campaign), with predefined and generated MRs, bandit, hybrid or random selection, and real YOLOv8n executions.
+    \item UC-07 (export report), as an HTML report and machine-readable logs for every run.
+    \item UC-08 (compare selection strategies), as bandit, hybrid and random on the same images and reward noise.
+\end{itemize}
+UC-03 (conventional baseline), UC-05 (review generated images), UC-09, UC-10 and UC-11 belong to later iterations.
+
+\section{Design}
+The Iteration~1 design is a subset of Chapter~\ref{ch:design}, organised as two pipelines that share the MR schema:
+\begin{itemize}
+    \item \textbf{MR generation pipeline} (\texttt{generation/pipeline.py}): build a prompt from the domain knowledge and seed MRs $\rightarrow$ Qwen proposes MRs $\rightarrow$ validate $\rightarrow$ repair with Qwen while the error count falls $\rightarrow$ compute signatures $\rightarrow$ drop near-duplicates $\rightarrow$ write accepted and rejected MRs.
+    \item \textbf{Selection loop} (\texttt{selection/loop.py}): draw an image $\rightarrow$ compute its context $\rightarrow$ keep eligible MRs $\rightarrow$ LinUCB scores them (and, in hybrid mode, Qwen chooses from the shortlist with RAG evidence) $\rightarrow$ choose parameters $\rightarrow$ execute the MR on YOLOv8n $\rightarrow$ reward $\rightarrow$ update both learners $\rightarrow$ store the step.
+\end{itemize}
+Every module talks to the others through the Pydantic models in \texttt{core/schemas.py}: \texttt{MetamorphicRelation}, \texttt{Detection}, \texttt{GroundTruthBox} and \texttt{ExecutionResult}. The reward is behind a \texttt{RewardProvider} interface and the detector behind a \texttt{DetectorLike} interface, which are the two seams that later iterations replace.
+
+\section{Implementation}
+Table~\ref{tab:repo-structure} lists the packages of \texttt{src/amt}, what each implements, and its owner.
+
+\begin{table}[h]
+\centering
+\caption{Repository packages, contents and owners}
+\label{tab:repo-structure}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{1.5cm} >{\raggedright\arraybackslash}p{1.6cm}}
+\toprule
+\textbf{Package} & \textbf{What it implements} & \textbf{Module} & \textbf{Owner} \\
+\midrule
+\texttt{core/} & \texttt{config.py} (YAML settings), \texttt{schemas.py} (MR, detection and result models), \texttt{visdrone.py} (loader and parser), \texttt{detector.py} (YOLOv8n wrapper and class map), \texttt{transforms.py} (8 transforms with box maps), \texttt{executor.py} (MR execution and verdict) & M1, M2, M7, M9 & Adam \\
+\addlinespace
+\texttt{knowledge/} & Loaders for \texttt{visdrone\_knowledge.json} (classes, class groups, 9 scene facts, 6 robustness concerns) and \texttt{mr\_knowledge\_base.json} (8 seed MRs) & M5 & Adam \\
+\addlinespace
+\texttt{generation/} & \texttt{llm\_client.py} (Ollama client with retries), \texttt{prompts.py}, \texttt{generator.py} (MR proposals and reply parsing), \texttt{validator.py}, \texttt{fixer.py} (repair loop), \texttt{pipeline.py} & M5, M8 & Saim \\
+\addlinespace
+\texttt{clustering/} & \texttt{signature.py} (MR signatures and weighted Jaccard similarity), \texttt{cluster.py} (agglomerative clustering, duplicate detection) & M5 & Saim \\
+\addlinespace
+\texttt{rag/} & \texttt{documents.py} (one snippet per fact, concern, class group and MR), \texttt{embedder.py} (MiniLM sentence embeddings), \texttt{index.py} (FAISS index) & M5 & Hanzlah \\
+\addlinespace
+\texttt{bandit/} & \texttt{context.py} (five image features), \texttt{eligibility.py}, \texttt{linucb.py}, \texttt{param\_policy.py} (UCB1 and Thompson), \texttt{reward.py} (reward interface and simulator) & M4, M6 & Hanzlah \\
+\addlinespace
+\texttt{selection/} & \texttt{pool.py}, \texttt{selector.py} (Qwen over the bandit shortlist), \texttt{loop.py}, \texttt{store.py} (run persistence), \texttt{metrics.py} (reward, regret, convergence) & M6, M11 & Hanzlah \\
+\addlinespace
+\texttt{reporting/} & Run session, event log, observers for each stage, charts and image panels, HTML rendering & M10 & Adam \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Four scripts in \texttt{scripts/} drive the package: \texttt{run\_generate.py} (MR generation), \texttt{run\_cluster.py} (clustering), \texttt{run\_select.py} (selection runs and their evaluation) and \texttt{run\_pipeline.py}, which runs all ten stages end to end and writes one HTML report.
+
+\section{Completed Features / Module}
+\begin{itemize}
+    \item \textbf{Dataset loader:} pairs every VisDrone image with its annotation file, rejects malformed lines, and drops ignored regions, \emph{others} and score-0 boxes.
+    \item \textbf{Detector adapter:} YOLOv8n with image size 640, confidence 0.25 and NMS IoU 0.7, run on CUDA when available; COCO classes are mapped to VisDrone ids and unmapped classes are dropped.
+    \item \textbf{Knowledge base:} 8 predefined MRs: Gaussian blur, grayscale and brightness invariance; horizontal flip, vertical flip, rotation and shear equivariance; and scale-and-pad (altitude) as a subset-preserving relation. Each has a parameter space, a comparison threshold and a VisDrone rationale.
+    \item \textbf{Transforms and executor:} eight transforms whose box maps carry source boxes into the follow-up frame, and a verdict per (MR, parameters, image).
+    \item \textbf{MR generation:} Qwen3-4B proposes MRs in JSON; replies are parsed even when wrapped in prose or code fences; failed MRs are repaired or rejected with their errors recorded.
+    \item \textbf{Clustering:} MRs grouped by similarity, the medoid of each group reported, groups of only generated MRs flagged as new areas, and generated MRs that are at least 0.90 similar to an existing MR dropped.
+    \item \textbf{RAG:} a FAISS index over the knowledge snippets and MR descriptions, queried with a plain-English description of the image.
+    \item \textbf{Selection:} bandit, hybrid and random policies with eligibility filtering, parameter choice, resumable runs and evaluation metrics.
+    \item \textbf{Reports:} an HTML report and an \texttt{events.jsonl} log for every script run, including the environment, every Qwen call, image panels with boxes, and charts.
+\end{itemize}
+
+\section{Technical Implementation Details}
+\begin{itemize}
+    \item \textbf{Configuration:} all paths, detector settings, the class map, the LLM host and model, the embedding model and the global seed (42) are in \texttt{config.yaml}. Each run records them in its report.
+    \item \textbf{Schema enforcement:} MRs are Pydantic models. A relation must define either \texttt{min\_f1\_agreement} or \texttt{min\_recall\_of\_source}, and status moves from \emph{candidate} to \emph{validated} or \emph{rejected} only through the validator.
+    \item \textbf{Local LLM:} Qwen3-4B is served by Ollama at \texttt{localhost:11434} with JSON output mode, temperature 0.4 (0.2 for repair and selection), a context of 8192 tokens and Qwen's thinking blocks stripped. After a server error the request is retried with a new seed and a mild repeat penalty.
+    \item \textbf{Determinism:} image sampling depends only on (seed, step), and the simulated reward noise on (seed, step), so two policies see the same images and the same noise, and an interrupted run resumes the same sequence.
+    \item \textbf{Persistence:} each selection run writes \texttt{run.json}, \texttt{steps.jsonl}, \texttt{state.json} (LinUCB matrices, parameter statistics and random-generator states, replaced atomically) and \texttt{summary.json}.
+    \item \textbf{Offline:} the only network endpoint is the local Ollama server; YOLO, MiniLM and Qwen weights are local files.
+\end{itemize}
+
+\section{Setup and Reproduction}
+\label{sec:setup}
+The repository runs on Windows with PowerShell. The environment used for the results in this report was Python 3.12.10, PyTorch 2.8.0 built for CUDA 12.8, Ultralytics 8.4.170, sentence-transformers 3.4.1, FAISS 1.15.1, scikit-learn 1.9.1, Pydantic 2.13.5 and pytest 9.1.1, on a GTX 1660 Super (6\,GB).
+
+\newcommand{\shellcmd}[1]{\par\vspace{2pt}{\raggedright\scriptsize\texttt{#1}\par}\vspace{2pt}}
+{\raggedright
+\begin{enumerate}
+    \item \textbf{Clone and create the environment.} Install the CUDA build of PyTorch first, then the pinned ranges:
+    \shellcmd{git clone https://github.com/adam-afridix/agentic-metamorphic-testing.git}
+    \shellcmd{python -m venv .venv; .venv\textbackslash Scripts\textbackslash Activate.ps1}
+    \shellcmd{pip install torch torchvision -{}-index-url https://download.pytorch.org/whl/cu121}
+    \shellcmd{pip install -r requirements.txt scikit-learn}
+    \item \textbf{Place the data and weights.} Put \texttt{VisDrone2019-DET-test-dev/} (with \texttt{images/} and \texttt{annotations/}) and \texttt{yolov8n.pt} in the repository root. Neither is tracked by git.
+    \item \textbf{Start the local LLM.} Install Ollama and pull the model once; after that no network access is needed:
+    \shellcmd{ollama pull qwen3:4b}
+    \item \textbf{Run the tests.} The fast suite needs no data; the slow suite also runs YOLO on real VisDrone images:
+    \shellcmd{python -m pytest}
+    \shellcmd{python -m pytest -m slow}
+    \item \textbf{Run the system.} The full pipeline writes \texttt{outputs/runs/<timestamp>/report.html}:
+    \shellcmd{python scripts/run\_pipeline.py -{}-walk-steps 12 -{}-eval-steps 150 -{}-n-generate 6}
+    \shellcmd{python scripts/run\_select.py -{}-modes bandit,random -{}-steps 1500}
+\end{enumerate}
+\par}
+
+\section{Algorithms and Technical Decisions}
+\subsection*{MR oracle}
+The executor detects on the source image, applies the transform, and detects on the follow-up image. Source boxes are carried into the follow-up frame by the transform's box map (for a horizontal flip of an image of width \(W\), \((x_1,y_1,x_2,y_2) \mapsto (W-x_2,\, y_1,\, W-x_1,\, y_2)\); for rotation, shear and scaling, the four corners are mapped by the affine matrix and the enclosing box is taken). Mapped boxes are clipped to the image, and boxes with less than half of their area left inside are dropped. The remaining boxes are matched one-to-one to follow-up detections, highest IoU first, with IoU at least 0.5 and the same class. With \(TP\) matches, \(n_s\) mapped source boxes and \(n_f\) follow-up detections:
+\[
+\text{recall} = \frac{TP}{n_s}, \qquad \text{precision} = \frac{TP}{n_f}, \qquad F_1 = \frac{2\,\text{precision}\cdot\text{recall}}{\text{precision}+\text{recall}}.
+\]
+An invariant or equivariant MR is violated when \(F_1\) falls below its \texttt{min\_f1\_agreement}; a subset-preserving MR is violated when recall falls below its \texttt{min\_recall\_of\_source}. An image with no source detections is \emph{not applicable}. No ground truth is used: the MR is the oracle.
+
+\subsection*{MR validation and repair}
+Following Cañizares et al.~\cite{canizares2026llmmt}, the validator returns a quality rank equal to the number of problems found, in three groups:
+\begin{itemize}
+    \item \textbf{Syntax:} snake-case name, non-empty description and rationale, a known box mapping, class ids within VisDrone 1--10, and a threshold of at least 0.5 (lower thresholds make the relation nearly vacuous).
+    \item \textbf{Executability:} a supported transform with all required parameters; parameter values inside semantics-preserving bounds (rotation \(\pm 45^\circ\), shear \(\pm 30^\circ\), scale 0.3--1.0, brightness 0.3--2.0, blur kernel 1--15); no identity value that leaves the image unchanged; and a trial run on a synthetic image.
+    \item \textbf{Frame condition:} the relation type agrees with whether the transform moves objects, checked by mapping a probe box, and the image size is unchanged.
+\end{itemize}
+The fixer sends the error list back to Qwen and re-validates. It stops when the MR passes, after three repairs, or when a repair does not lower the rank. A candidate that still fails is stored as \emph{rejected} with its errors.
+
+\subsection*{MR similarity and clustering}
+Each MR is reduced to a signature of tokens in four groups, weighted as in Cañizares et al.: core behaviour (transform type, relation type, box mapping; weight 0.5), target classes (0.2), tags (0.2) and context (applicability conditions and parameter names; 0.1). Similarity is the weighted sum of the Jaccard similarities of the groups. MRs are clustered by average-linkage agglomerative clustering on \(1 - \text{similarity}\) with a distance threshold of 0.5, which separates the seed MRs into photometric, flip, affine and scale groups.
+
+\subsection*{Context and contextual bandit}
+The context of an image is a vector of five features computed from YOLO detections: whether large vehicles (van, truck, bus) are present, the share of small and of large objects (square root of box area below 32 or at least 96 pixels at a 640-pixel long side), the share of objects within 5\% of the border, and mean brightness. Disjoint LinUCB~\cite{spieker2020amt} keeps one ridge-regression model per MR and scores arm \(a\) for context \(x\) as
+\[
+\text{UCB}_a(x) = \hat\theta_a^\top x + \alpha\sqrt{x^\top A_a^{-1} x}, \qquad A_a = \lambda I + \sum x x^\top, \quad \hat\theta_a = A_a^{-1} \sum r\,x,
+\]
+with \(\alpha = 0.5\) in the pipeline and \(\lambda = 1\). Only the chosen arm is updated. A second, non-contextual learner (UCB1 or Thompson sampling) chooses the MR's parameter values. In hybrid mode the four highest-UCB MRs form a shortlist; RAG scores each against the image description; Qwen chooses one with a reason. If Qwen fails, answers with an MR outside the shortlist, or returns unparsable text, the bandit's top choice is used, so a language-model fault never stops a run.
+
+\subsection*{Simulated reward}
+The reward in Iteration~1 comes from \texttt{SimulatedRewardProvider}, which encodes assumptions such as ``blur matters more on small objects'' and ``rotation pushes border objects out of the frame'', plus Gaussian noise. Because the simulator knows the best MR for each context, it also gives the regret of each choice. A policy that learns this reward shows that the learning machinery works; it is \emph{not} evidence that the favoured MRs find real faults in YOLOv8n. Replacing it with a reward computed from \texttt{ExecutionResult} is the first task of Iteration~2 and changes only the reward provider.
+
+\section{Tools, Frameworks and Technologies}
+\begin{table}[h]
+\centering
+\caption{Tools used in Iteration 1}
+\label{tab:tools-iter1}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{2.8cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Tool} & \textbf{Role} & \textbf{Notes} \\
+\midrule
+Python 3.12, Pydantic & Language, schemas & MR, detection and result models \\
+Ultralytics YOLOv8n, PyTorch / CUDA & Reference MUT & COCO weights with a class map; GTX 1660 Super \\
+OpenCV, NumPy & Transforms, oracle & Affine warps, IoU matching \\
+Ollama, Qwen3-4B & Local LLM & MR generation, repair and selection \\
+sentence-transformers (all-MiniLM-L6-v2), FAISS & RAG & Flat inner-product index \\
+scikit-learn & Clustering & Agglomerative clustering \\
+pytest & Automated tests & 200 tests in \texttt{tests/} \\
+Git, GitHub & Version control & One feature branch per member \\
+Tectonic / XeLaTeX & This report & Local compile \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Demonstration Evidence}
+The Mid-1 demonstration runs \texttt{scripts/run\_pipeline.py} live. Its HTML report shows, in order: the environment and setup checks; the knowledge base and the effect of each seed MR on one image; three RAG test searches; every Qwen proposal with its validation errors, repairs and final status; the MR clusters and similarity heat map; the MR pool; the context of each sampled image with its detections and ground truth; a step-by-step hybrid walkthrough with real YOLOv8n executions, verdicts and Qwen's reasons; and the comparison of bandit, hybrid and random on the simulated reward, with reward, regret and convergence curves. The report states on its results page that the reward is simulated and what that does and does not show.
+
+\section{Iteration Outcome}
+At the end of Iteration~1 the repository provides:
+\begin{itemize}
+    \item A working chain from MR generation to real detector execution, reproducible from the repository with a fixed seed (SC6).
+    \item Shared schemas and the detector and reward interfaces, which Iteration~2 extends without breaking stored runs.
+    \item A test suite of 200 tests (Chapter~\ref{ch:testing}).
+\end{itemize}
+Its known limitations are: the reward is simulated; the COCO-trained YOLOv8n cannot detect van, tricycle or awning-tricycle; MR thresholds are untuned, so violations are frequent; validation is static, so it shows that an MR is well formed and executable, not that it is a good test; there is no conventional mAP baseline yet; and only one detector is registered.
+
+\section{Transition to Iteration 2}
+The historical iteration left conventional scoring, full image-level quality gates, real policy rewards and a general model registry unresolved. Its detector and reporting scripts belong to the baseline revision. The branch change removed those files while introducing scene-conditioned follow-up generation. This makes the detector contract and test-memory handoff explicit recovery tasks rather than evidence of continuity across revisions.

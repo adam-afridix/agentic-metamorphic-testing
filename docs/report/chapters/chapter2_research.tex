@@ -1,0 +1,363 @@
+\chapter{Research and Existing Solutions}
+
+\section{Research Method / Approach}
+Our review was driven by one practical question: \emph{what does it take to apply metamorphic testing to a UAV object detector automatically, without a human writing every relation and checking every generated image?} We broke this question into four sub-questions, each corresponding to one stage of the testing process:
+\begin{enumerate}[label=\textbf{Q\arabic*.}]
+    \item How can metamorphic relations (MRs) be obtained automatically, and how can they be matched to a given source image?
+    \item Once many MRs are available, how should the next MR, and its parameters, be chosen under a limited test budget?
+    \item How can redundant MRs, which expose the same weakness, be recognised?
+    \item How can the output of an LLM, whether an MR or a follow-up test case, be checked and corrected before it is trusted?
+    \item How should generated follow-up images be validated, and how should the outputs of the framework as a whole be evaluated?
+\end{enumerate}
+
+Q5 was added after the proposal re-defence, where the panel asked for more research on validation checks and on the best way to evaluate generated outputs. It is addressed in Section~\ref{sec:validation-research}.
+
+We selected one base paper for each sub-question, with AutoMT~\cite{automt} as the main base paper because it is the only work we found that automates the complete metamorphic testing loop, from MR extraction to generative follow-up images. The four base papers are:
+\begin{itemize}
+    \item \textbf{AutoMT}~\cite{automt}: multi-agent LLM framework for automated metamorphic testing of autonomous driving systems (Q1).
+    \item \textbf{Adaptive Metamorphic Testing with Contextual Bandits}~\cite{spieker2020amt}: learned MR selection (Q2).
+    \item \textbf{SAME}~\cite{same2026}: similarity analysis of MRs for AI systems by clustering their violation patterns (Q3).
+    \item \textbf{LLM-based workflows for metamorphic testing}~\cite{canizares2026llmmt}: MR inference and follow-up generation with validation and fixing cycles (Q4).
+\end{itemize}
+
+Two further works were reviewed because they represent the closest alternatives to our approach: domain-oriented metamorphic testing of autonomous driving models by Kalaee and Parsa~\cite{kalaee2025domain}, and the class-adaptive test prioritisation framework CUI-MTP~\cite{li2026cuimtp}.
+
+For each base paper we recorded the system under test, the source of MRs, the selection strategy, how follow-up test cases are generated and validated, the evaluation method and reported results, and the limitations that matter for a UAV detection setting. Related work cited by these papers, such as DeepTest~\cite{deeptest}, DeepRoad~\cite{deeproad} and earlier LLM-based MR generation studies~\cite{zhang2023chatgptmr,shin2024executablemr}, was followed up where it affected a design decision. The ISTQB AI-testing syllabus~\cite{istqb_ai} was used as the reference for testing terminology and for the treatment of the test-oracle problem.
+
+\textbf{Search protocol.} Sources were Google Scholar, arXiv, IEEE Xplore and the ACM Digital Library, with forward and backward citation tracing from the four base papers. Keyword groups were combined with AND: (``metamorphic testing'' OR ``metamorphic relation'') with (``object detection'' OR ``computer vision'' OR ``deep neural network''), with (``LLM'' OR ``agent'' OR ``contextual bandit'' OR ``test prioritisation'' OR ``image editing'' OR ``validation''). Separate searches covered UAV detection (``VisDrone'', ``small object detection'') and generated-image evaluation (``CLIPScore'', ``VLM judge''). The main window was 2018--2026, with older foundational works (for example the original metamorphic testing paper~\cite{chen1998mt}) added when cited by the base papers. A paper was kept if it tested or evaluated a vision or learning-based system and described its MRs, its selection or its validation of follow-up inputs.
+
+\section{Existing Solutions / Products}
+
+\subsection{Background: Metamorphic Testing of Vision Models}
+Metamorphic testing was introduced by Chen et al.~\cite{chen1998mt} as a way to generate new test cases from existing ones, and has since become a standard answer to the test-oracle problem~\cite{chen2018mtsurvey}. A metamorphic relation links a transformation of the input to an expected relation between outputs. For an object detector \(f\), a source image \(x\) and a transformation \(T\), an MR has the general form
+\[
+\mathcal{R}\big(x,\; T(x),\; f(x),\; f(T(x))\big),
+\]
+and a follow-up result that breaks \(\mathcal{R}\) indicates a potential fault. For example, if \(T\) mirrors an image of width \(W\) horizontally, a ground-truth box \((x_1, y_1, x_2, y_2)\) is expected at \((W - x_2,\, y_1,\, W - x_1,\, y_2)\) in the follow-up image, with the same class.
+
+Early work on deep-learning systems used a small set of hand-written MRs. DeepTest~\cite{deeptest} applied synthetic transformations such as brightness, contrast, blur, rotation and fog to driving images, and DeepRoad~\cite{deeproad} used GAN-based image-to-image translation to produce weather changes. Both showed that realistic input variations cause large changes in model behaviour, but both rely on a fixed, manually chosen set of transformations. For object detectors specifically, MetaOD~\cite{metaod} inserts extracted object instances into background images and requires that the detections on the original image are preserved; it showed that insertion-based relations reveal detector failures, and also that inserted objects must look realistic for the results to be trusted. Its insertions are cut-and-paste rather than scene-aware generative edits, and the set of relations is fixed. The four base papers address the limitations of this manual approach from different directions.
+
+Table~\ref{tab:landscape} gives an overview of the main families of existing solutions, their strengths and the limitation that matters for our project. The base papers are then discussed in detail.
+
+\begin{table}[h]
+\centering
+\caption{Overview of existing solutions}
+\label{tab:landscape}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Approach} & \textbf{Strength} & \textbf{Limitation} \\
+\midrule
+Traditional MT (e.g.\ DeepTest~\cite{deeptest}, DeepRoad~\cite{deeproad}) & Tests models without new labels & Mostly predefined, manually chosen MRs \\
+\addlinespace
+Domain-oriented MT (Kalaee and Parsa~\cite{kalaee2025domain}) & Adaptive, domain-oriented test generation & Focused on autonomous driving \\
+\addlinespace
+AutoMT~\cite{automt} & Agentic, LLM-based MR extraction and follow-up generation & Focused on autonomous driving behaviour; depends on cloud LLMs \\
+\addlinespace
+CUI-MTP~\cite{li2026cuimtp} & Adaptive, class-aware prioritisation of vision tests & Fixed MR candidate pool; image classification only \\
+\addlinespace
+Adaptive MT with contextual bandits~\cite{spieker2020amt} & Learns which MRs and parameters expose failures & Small, fixed set of simple MRs \\
+\addlinespace
+SAME~\cite{same2026} & Detects redundant MRs from violation behaviour & Offline analysis after exhaustive execution \\
+\addlinespace
+LLM-based MT workflows~\cite{canizares2026llmmt} & Automated MR inference and follow-up generation with validation and fixing & Not a complete testing loop for computer vision \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Bottom line:} each approach solves one part of the problem. Metamorph combines complementary ideas from recent metamorphic testing, computer-vision testing and agentic AI research into one closed-loop framework.
+
+\subsection{AutoMT: Multi-Agent LLM Framework for Automated Metamorphic Testing (Main Base Paper)}
+\textbf{What it does.} AutoMT~\cite{automt} automates metamorphic testing of end-to-end autonomous driving systems (ADS), whose outputs are speed and steering angle. It uses three LLM-based agents:
+\begin{itemize}
+    \item \textbf{M-Agent (MR extraction):} converts written traffic rules into MRs in the Gherkin \emph{Given--When--Then} format, constrained by a predefined ontology of road types, manipulations and expected behaviours. For example, the rule ``stop at a steady red light'' becomes: \emph{Given} the ego-vehicle approaches an intersection, \emph{When} a red light is added on the roadside, \emph{Then} the ego-vehicle should slow down. Several LLMs (GPT-4o, Claude 3.7 Sonnet and Qwen3-8B) each propose a candidate MR, and SelfCheckGPT~\cite{selfcheckgpt} keeps the most consistent one. The selected MRs are embedded into a FAISS-based retrieval (RAG) database.
+    \item \textbf{T-Agent (test-case analysis):} a vision-language model describes each source frame (time of day, weather, road type, surrounding objects) as a structured JSON record.
+    \item \textbf{F-Agent (follow-up generation):} retrieves the MR that best matches the scene, preferring the MR with the lowest execution count, and generates the follow-up. ``Add'' manipulations use OneFormer~\cite{oneformer} segmentation masks with FLUX.1-Fill~\cite{flux2024} inpainting; ``replace'' manipulations (e.g.\ weather) use InstructPix2Pix~\cite{instructpix2pix}; and VISTA generates the following video frames.
+\end{itemize}
+Each follow-up is accepted only if it passes three checks: \emph{scenario alignment} (the road type is unchanged), \emph{manipulation verification} (a VLM-based Difference Coherence Estimator~\cite{dce2025} confirms that the intended edit is visible), and \emph{logical alignment} (the Given, When and Then parts of the MR are consistent).
+
+\textbf{Reported results.} On the A2D2 and Udacity datasets, experts rated 93.3\% (Germany) and 94.4\% (California) of extracted MRs as consistent with the traffic rules. AutoMT produced 46 distinct manipulations compared with 9 for the manual-MR baseline, and detected up to 20.55\% more violations across six ADS models.
+
+\textbf{Our critical reading.} Three observations from the paper directly shaped our design:
+\begin{enumerate}
+    \item \textbf{Most generated images are rejected.} AutoMT's overall follow-up validation rate is only 40.74\% (Germany) and 47.90\% (California), and the manual-MR baseline reaches only 50.41\%. Manipulation verification is the weakest check (46--50\%). The image editor, not the MR, is the main source of invalid test cases, so a strong validation gate is essential rather than optional.
+    \item \textbf{Violations do not always mean failures.} In the user study, MR-based verdicts agreed with human judgement in 66.2\% of cases, with a 14.8\% false-positive rate. A reported violation must therefore be treated as a \emph{potential} failure and backed by evidence.
+    \item \textbf{MR selection is simplistic.} The F-Agent chooses the least-used matching MR. This avoids repetition but does not learn which MRs actually expose failures.
+\end{enumerate}
+
+\textbf{Gap for our project.} AutoMT tests driving \emph{behaviour} (speed and steering). Its \emph{Then} clause (``slow down'', ``turn left'') has no meaning for an object detector. For a UAV detector, the expected output relation must be expressed in terms of detections, for example: adding a car must add one \emph{car} detection near the inserted region while existing detections remain. AutoMT also depends on GPT-4o for scene analysis and MR matching, which conflicts with our offline requirement.
+
+\subsection{Adaptive Metamorphic Testing with Contextual Bandits}
+\textbf{What it does.} Spieker and Gotlieb~\cite{spieker2020amt} treat MR selection as a contextual bandit problem. Each MR is an arm. For each source image, a context vector (a 512-dimensional ResNet-18 feature) is passed to the bandit, which selects an MR; a reward of 1 is given if the follow-up violates the MR and 0 otherwise. A second, MR-specific bandit selects the transformation parameter (rotation and shear angle). Its reward is halved for each step away from the smallest angle, so the bandit learns the \emph{smallest} failing parameter, i.e.\ the model's robustness boundary. Their tool, Tetraband, uses Vowpal Wabbit with epsilon-greedy (10\%) and online-cover exploration.
+
+\textbf{Reported results.} The object-detection case study tested an SSD-ResNet50-FPN detector on 5{,}000 COCO validation images with seven MRs (blur, horizontal flip, vertical flip, grayscale, invert, rotation, shear). A follow-up was counted as a violation if its mAP fell more than 0.05 below that of the source image. Bandit-selected MRs reduced the detector's precision from 54.3\% to 23.1\%, against 36.3\% for random selection, at a cost of only 0.07\,s extra per iteration (0.63\,s vs.\ 0.56\,s).
+
+\textbf{Gap for our project.} The MR set is fixed, small and purely photometric or geometric. There are no scene-dependent semantic MRs and no generative edits. Context features are generic CNN embeddings, not a description of the scene. It does, however, provide exactly the selection mechanism AutoMT lacks, and its robustness-boundary idea suits parameterised UAV transformations such as blur strength, scale and brightness.
+
+\subsection{SAME: Similarity Analysis of Metamorphic Relations}
+\textbf{What it does.} Li et al.~\cite{same2026} measure how similar two MRs are by their \emph{behaviour} on the model under test. For each MR (and each parameter setting), they record a binary violation vector over the same set of test inputs, then cluster these vectors hierarchically using Ward linkage. MRs that fail on the same inputs fall into the same cluster and are therefore redundant.
+
+\textbf{Reported results.} On YOLOv7 with COCO, using background brightness, noise and blur MRs, violation-based clustering recovered the true MR categories with an Adjusted Rand Index of 0.81, against 0.08 for clustering by pixel-level input similarity. Across captioning models, clusters were stable across datasets for the same model (ARI around 0.90) but differed strongly between architectures (ARI 0.10--0.22). The method also exposed that high-parameter cropping and stretching behave almost identically.
+
+\textbf{Gap for our project.} SAME is an offline analysis performed after all MRs have been executed exhaustively. It does not select tests and does not handle generated MRs. Its key finding is that MR similarity depends on the model under test, so redundancy among our MRs must be measured separately on each MUT (the reference YOLOv8n, other public detectors and the NESCOM ASCEND Tower custom detectors) rather than assumed from the MR descriptions or carried over from one model to another.
+
+\subsection{LLM-Based Workflows for Metamorphic Testing}
+\textbf{What it does.} Cañizares et al.~\cite{canizares2026llmmt} propose a taxonomy of metamorphic-testing tasks that LLMs can assist, and an architecture in which every LLM task is followed by an \emph{improvement pipeline}: an evaluation task returns a quality rank and error messages, and if the result is not acceptable a fixer task repairs it. The cycle repeats until the result passes, a maximum number of iterations is reached, or quality stops improving. MRs are generated in an executable DSL (Gotten), so they can be checked automatically.
+
+\textbf{Reported results.} Across three domains the assistant found between 2 and 6 new MRs per domain, and generated follow-ups with over 99.6\% correctness when using reasoning LLMs. The fixing cycles improved follow-up generation by 1.35 to 35.57 percentage points.
+
+\textbf{Gap for our project.} The inputs are structured models, not images, so validity can be checked exactly against a schema. The approach does not address visual follow-ups. Its main contribution for us is the design principle: an LLM output should be validated against an explicit schema and repaired before being discarded. AutoMT, by contrast, simply discards invalid follow-ups.
+
+\subsection{Other Related Approaches}
+\textbf{Domain-oriented metamorphic testing.} Kalaee and Parsa~\cite{kalaee2025domain} apply metamorphic testing to DNN-based autonomous driving systems and use \emph{behavioural domain adequacy} to guide which follow-up tests are generated, building on the authors' earlier work on domain-oriented test-suite generation. The approach shows that test generation can adapt to the input domain of the system under test instead of applying the same transformations everywhere. Like AutoMT, it targets driving models, so neither its relations nor its adequacy measure transfer directly to UAV detection.
+
+\textbf{CUI-MTP.} Li et al.~\cite{li2026cuimtp} prioritise metamorphic test cases for vision DNNs under a limited test budget, without using ground-truth labels. For each class and each MR, they fuse predictive uncertainty with Grad-CAM interpretability drift between the source and follow-up images, and tune this fusion with multi-objective Bayesian optimisation. On CIFAR-10, Fashion-MNIST and ISIC2019 with ResNet and ConvNeXt classifiers, it outperformed oracle-free baselines such as DeepGini. Two ideas are relevant for us: prioritisation should be class-aware, and a change in the model's attention can signal a problem even when the predicted label stays the same. Its limitations are that the MR candidate pool is fixed in advance and that only image classification is addressed.
+
+\subsection{Detectors Selected as Models Under Test}
+\label{sec:mut-selection}
+Metamorph is meant to find failures of a detector, not of one detector family. SAME showed that MR redundancy depends on the model under test~\cite{same2026}, so testing a single model cannot show which failures belong to the scene and which to the architecture. The public MUTs were therefore chosen to cover the three main detector designs:
+\begin{itemize}
+    \item \textbf{YOLOv8n}~\cite{yolov8}: a one-stage, anchor-free CNN detector that predicts boxes densely and removes duplicates with NMS. It is the reference MUT because its weights are public and it fits the 6\,GB development GPU; Iteration~1 uses the COCO weights with a class map, and a VisDrone-trained version follows in Iteration~2.
+    \item \textbf{Faster R-CNN}~\cite{ren2015fasterrcnn}: a two-stage detector in which a region proposal network suggests candidate regions and a second head classifies and refines them. It is the most common two-stage baseline in detection benchmarks, including VisDrone, and is available in standard libraries.
+    \item \textbf{EF-DETR}~\cite{cheng2024efdetr}: a transformer detector that predicts a set of objects without NMS. It removes the DETR encoder and uses a multiscale feature extractor with a feature-fusion neck, aimed at small objects and lower compute. Small objects dominate VisDrone, so it tests whether that design changes the failure profile.
+\end{itemize}
+The three designs fail in different ways. A one-stage detector depends on NMS, a two-stage detector on its proposals, and a set-prediction transformer on its query matching. An MR that breaks all three suggests a hard scene condition; an MR that breaks only one points to that architecture. Each model is trained or fine-tuned on the same VisDrone-DET training split, with its own inference settings recorded per run, and is re-baselined before any MR verdict (Section~\ref{sec:context}).
+
+Two risks are known. Public Faster R-CNN weights are COCO-trained, so a VisDrone fine-tune is required before the class-map check will accept it. For EF-DETR, the team uses the authors' code if it is released and otherwise reimplements the network from the paper, then trains it on VisDrone-DET; if neither is feasible on the available GPUs, another open transformer detector is substituted with the supervisor's approval.
+
+\section{Comparison of Existing Solutions}
+Table~\ref{tab:comparison} compares the base papers against the criteria that matter for testing a UAV object detector.
+
+\begin{table}[h]
+\centering
+\caption{Comparison of the base papers against project-relevant criteria}
+\label{tab:comparison}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Criterion} & \textbf{AutoMT~\cite{automt}} & \textbf{Spieker \& Gotlieb~\cite{spieker2020amt}} & \textbf{SAME~\cite{same2026}} & \textbf{Cañizares et al.~\cite{canizares2026llmmt}} \\
+\midrule
+System under test & End-to-end ADS (speed, steering) & Image classifier; SSD object detector & YOLOv7, captioning, NLI models & Model-based systems (DSL inputs) \\
+\addlinespace
+Source of MRs & LLM-extracted from traffic rules & Fixed, hand-picked (7) & Fixed, hand-picked & LLM-inferred executable MRs \\
+\addlinespace
+Scene-aware MR matching & Yes (VLM + RAG) & No (generic CNN features) & No & No \\
+\addlinespace
+MR selection & Lowest execution count & Contextual bandit & None (post-hoc analysis) & None \\
+\addlinespace
+Parameter / boundary search & No & Yes (rotation, shear) & Analyses parameter effects & No \\
+\addlinespace
+Semantic (generative) follow-ups & Yes (FLUX.1-Fill, InstructPix2Pix) & No & No & No (structured data) \\
+\addlinespace
+Follow-up validation & 3 checks; invalid cases discarded & Not needed (deterministic) & Not needed & Validate and fix cycle \\
+\addlinespace
+MR redundancy handling & No & No & Yes (clustering) & Diversity measured only \\
+\addlinespace
+Detection-specific output relation & No & mAP drop \(>\)0.05 & Per-MR violation & Not applicable \\
+\addlinespace
+Fully offline & No (GPT-4o) & Yes & Yes & No (cloud LLMs) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Limitations and Gaps}
+The comparison shows that each base paper solves one part of the problem well, but none combines them, and none targets UAV object detection:
+\begin{enumerate}[label=\textbf{G\arabic*.}]
+    \item \textbf{No detection-level oracle for semantic MRs.} AutoMT's semantic MRs predict driving behaviour. Spieker and Gotlieb's object-detection MRs use only an aggregate mAP threshold, which cannot tell \emph{which} object was missed. No base paper defines object-level relations for inserted or removed objects, which are needed for counting and enforcement use cases. MetaOD~\cite{metaod} defines such a relation for insertion, but outside an automated, scene-aware MR generation loop.
+    \item \textbf{Generation and selection are separate.} AutoMT generates diverse, scene-specific MRs but selects among them naively. The bandit approach learns which MRs reveal failures but only over a small fixed set. No work feeds LLM-generated and predefined MRs into the same learned selector.
+    \item \textbf{Invalid generative follow-ups are wasted.} More than half of AutoMT's generated images fail validation and are simply discarded. Validate-and-fix cycles, which improved generation by up to 35.57 percentage points in structured domains~\cite{canizares2026llmmt}, have not been applied to image follow-ups.
+    \item \textbf{Redundancy is measured after the fact.} SAME identifies redundant MRs only after exhaustive execution. Its findings are not fed back into test selection.
+    \item \textbf{Dependence on cloud models.} AutoMT relies on GPT-4o, which is unsuitable when sponsor UAV data must remain local.
+    \item \textbf{UAV imagery is not addressed.} None of the base papers evaluates top-down UAV imagery, where objects are small and densely packed, and where the ten VisDrone classes include categories such as tricycles and awning-tricycles that are absent from COCO.
+    \item \textbf{One model, one dataset.} Each base paper tests a fixed set of public models on public benchmarks. None shows how a framework moves to an organisation's own detectors and data, where architectures, class lists and annotation formats differ and the models may be available only for inference.
+    \item \textbf{Discovered failures are not used to improve the model.} The base papers stop at reporting violations. Earlier work showed that retraining on synthetic follow-up images can improve a model's accuracy~\cite{deeptest}, but no agentic MT framework feeds its validated failures back into fine-tuning and re-tests the result.
+\end{enumerate}
+
+\textbf{Research gap.} \emph{There is no offline framework that generates scene-aware metamorphic relations for UAV object detection, selects among predefined and generated relations with a learned, feedback-driven policy, validates and repairs generative follow-up images, judges results using object-level output relations, uses the validated failures to fine-tune the model under test, and can be moved to an organisation's own detectors and data without changing its core.}
+
+\section{Validation Checks and Evaluation of Generated Outputs}
+\label{sec:validation-research}
+At the proposal re-defence, the panel asked for more research on validation checks and on how to evaluate the outputs that the framework generates. This section reports that research. Two different questions must be kept apart:
+\begin{enumerate}
+    \item \textbf{Is a generated follow-up image a valid test case?} This is decided for each image by the quality gate, before the MUT is run.
+    \item \textbf{Are the framework's results correct and useful?} This is decided for the framework as a whole, using metrics and human review.
+\end{enumerate}
+
+\subsection{Validation Checks for Generated Follow-Up Images}
+AutoMT's results show that the image editor, not the MR, is the main source of invalid test cases: manipulation verification passes only 46--50\% of follow-ups~\cite{automt}. A single VLM check is also not fully reliable. We therefore reviewed checks of different types and cost, summarised in Table~\ref{tab:validation-checks}.
+
+\begin{table}[h]
+\centering
+\caption{Candidate validation checks for generated follow-up images}
+\label{tab:validation-checks}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{2.4cm}}
+\toprule
+\textbf{Check} & \textbf{Question it answers} & \textbf{Technique} & \textbf{Cost} \\
+\midrule
+Region preservation & Was the image changed only where intended? & SSIM~\cite{wang2004ssim} and LPIPS~\cite{zhang2018lpips} computed outside the edit mask & Low (deterministic) \\
+\addlinespace
+Scenario alignment & Is it still the same kind of scene (road type, viewpoint)? & CLIP image-embedding similarity between source and follow-up~\cite{radford2021clip}; VLM scene description compared field by field & Low to medium \\
+\addlinespace
+Manipulation verification & Did the intended edit actually happen? & CLIP text--image score on the edited region~\cite{hessel2021clipscore}; open-vocabulary detection of the inserted object~\cite{liu2024groundingdino}; VLM difference check (DCE)~\cite{dce2025} & Medium \\
+\addlinespace
+Realism & Does the edit look like a real UAV image? & VLM-as-judge scoring of semantic consistency and perceptual quality, as in VIEScore~\cite{ku2024viescore}; FID~\cite{heusel2017fid} over a batch & Medium to high \\
+\addlinespace
+Logical alignment & Are the Given, When and Then parts of the MR consistent? & Schema validation of the MR; consistency of repeated LLM answers (SelfCheckGPT~\cite{selfcheckgpt}) & Low to medium \\
+\addlinespace
+Human review & Do the automatic checks agree with people? & Two reviewers label a random sample; agreement measured with Cohen's kappa~\cite{cohen1960kappa} & High (sample only) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Three observations from this review shaped the quality gate:
+\begin{itemize}
+    \item \textbf{No single check is sufficient.} Pixel metrics such as SSIM cannot tell whether an inserted car is recognisable, while CLIP and VLM scores can be high for images with visible artefacts. Checks that measure different properties must be combined.
+    \item \textbf{Cheap checks should run first.} Region-preservation and schema checks are deterministic and fast, so they can reject clearly broken cases before the slower VLM checks are run. This helps the framework stay within the compute constraint stated in Chapter~1.
+    \item \textbf{An independent signal is needed for manipulation verification.} Using the same VLM to generate the scene description and to verify the edit can repeat the same error. An open-vocabulary detector provides a second, independent confirmation that the inserted object is present. It must be different from the MUT; otherwise the check would hide exactly the failures we want to find.
+\end{itemize}
+
+\subsection{Evaluating the Framework's Outputs}
+The literature evaluates metamorphic testing frameworks in several ways: expert rating of MR validity and human agreement with verdicts (AutoMT~\cite{automt}), the drop in the model's precision under an equal test budget compared with random selection (Spieker and Gotlieb~\cite{spieker2020amt}), and clustering agreement measured with ARI and AMI (SAME~\cite{same2026}). Based on these, we evaluate each output of Metamorph separately:
+\begin{itemize}
+    \item \textbf{Generated MRs:} the proportion of selected MRs that a human reviewer judges valid for the scene (success criterion SC1).
+    \item \textbf{Generated follow-up images:} the gate pass rate (SC2), and the agreement between the gate and human reviewers, reported as precision, recall and Cohen's kappa of the gate's accept/reject decisions (SC3).
+    \item \textbf{Reported violations:} the proportion of reported violations that reviewers confirm as genuine model failures, i.e.\ not caused by a bad edit; the number of \emph{unique} violations after redundancy clustering; and the violations found per 100 test executions for bandit, random and fixed-order selection (SC4).
+    \item \textbf{Fine-tuned model:} mAP on held-out follow-up cases and on the original test set (SC5). Follow-up cases generated from the same source image are never split between training and evaluation, to avoid leakage.
+\end{itemize}
+
+\textbf{Design decision.} Metamorph uses a layered quality gate: deterministic region-preservation and schema checks first, then CLIP-based scenario and manipulation scores, then a local Qwen VLM judgement with an open-vocabulary detector as an independent confirmation. Thresholds are calibrated on a human-labelled sample, and a fixed share of accepted and rejected cases is reviewed by humans throughout testing to monitor the gate's accuracy. The proposed calibration sample is \todo{200 images, with at least 85\% gate--human agreement (Cohen's kappa $\geq 0.6$)}, awaiting the supervisor's agreement.
+
+\section{Proposed Solution}
+\label{sec:proposed}
+Metamorph keeps AutoMT's overall pipeline as its backbone and extends each stage using the other three base papers. Figure~\ref{fig:lit-to-design} shows where each paper contributes.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+    node distance=0.45cm,
+    stage/.style={rectangle, draw, rounded corners, align=center, text width=5.8cm, minimum height=0.85cm, font=\small},
+    src/.style={rectangle, draw, dashed, align=left, text width=4.3cm, font=\footnotesize},
+    arr/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[stage] (scene) {Scene understanding\\(VLM description + segmentation mask)};
+\node[stage, below=of scene] (gen) {MR generation and retrieval\\(predefined MRs + LLM-generated MRs)};
+\node[stage, below=of gen] (sel) {MR and parameter selection\\(contextual bandit)};
+\node[stage, below=of sel] (tc) {Follow-up generation\\(deterministic transforms / generative editing)};
+\node[stage, below=of tc] (val) {Validation gate with repair cycle};
+\node[stage, below=of val] (eval) {MUT execution (YOLOv8n, Faster R-CNN, EF-DETR, custom detectors) and object-level MR check};
+\node[stage, below=of eval] (prof) {Failure profile and MR redundancy analysis};
+\node[stage, below=of prof] (ft) {Fine-tuning with validated failing cases and re-testing};
+
+\draw[arr] (scene) -- (gen);
+\draw[arr] (gen) -- (sel);
+\draw[arr] (sel) -- (tc);
+\draw[arr] (tc) -- (val);
+\draw[arr] (val) -- (eval);
+\draw[arr] (eval) -- (prof);
+\draw[arr] (prof) -- (ft);
+\draw[arr] (prof.west) -- ++(-0.6,0) |- node[pos=0.25, left, font=\footnotesize, align=right]{reward and\\memory} (sel.west);
+
+\node[src, right=0.5cm of scene] (a1) {AutoMT: T-Agent};
+\node[src, right=0.5cm of gen] (a2) {AutoMT: M-Agent, MR-RAG;\\ontology adapted to UAV detection};
+\node[src, right=0.5cm of sel] (a3) {Spieker \& Gotlieb: contextual bandit, robustness boundaries};
+\node[src, right=0.5cm of tc] (a4) {AutoMT: F-Agent (FLUX.1-Fill, InstructPix2Pix)};
+\node[src, right=0.5cm of val] (a5) {AutoMT: 3 checks; Cañizares et al.: validate-and-fix};
+\node[src, right=0.5cm of eval] (a6) {New: detection-level relations};
+\node[src, right=0.5cm of prof] (a7) {SAME: violation-vector clustering};
+\node[src, right=0.5cm of ft] (a8) {New: closed improvement loop};
+\end{tikzpicture}
+\caption{How the base papers map onto the stages of Metamorph}
+\label{fig:lit-to-design}
+\end{figure}
+
+The solution addresses the gaps as follows:
+\begin{itemize}
+    \item \textbf{G1 (detection-level oracle):} MRs follow AutoMT's Given--When--Then format, but the \emph{Then} clause describes detections. For an inserted object, the inpainting mask gives the expected bounding box and class, so the ground truth of the follow-up is derived automatically: the original boxes plus the inserted one. Detections are matched by IoU, so a violation names the specific object that was missed, misclassified or hallucinated.
+    \item \textbf{G2 (unified selection):} predefined MRs (e.g.\ flip, scale, blur, brightness) and LLM-generated MRs form the arms of one contextual bandit. Its context combines the VLM's scene description with simple image statistics, and its reward is the occurrence of a validated violation. Parameterised MRs use a second bandit, as in Spieker and Gotlieb, to locate robustness boundaries.
+    \item \textbf{G3 (wasted follow-ups):} a follow-up that fails validation is not discarded immediately. The failure reason (e.g.\ ``object not visible'') is used to repair the prompt or mask, and generation is retried up to a fixed limit.
+    \item \textbf{G4 (redundancy):} violation vectors recorded during testing are clustered as in SAME. MRs in the same cluster are treated as redundant and can be grouped or down-weighted in the bandit.
+    \item \textbf{G5 (offline):} GPT-4o is replaced by locally hosted open models. AutoMT itself reports using Qwen3-8B~\cite{qwen3} as one of its MR-generation LLMs, and our Iteration~1 prototype already runs Qwen3-4B locally through Ollama for MR generation, repair and selection; the Qwen3-VL vision-language model~\cite{qwen3vl} is the planned local VLM. Qwen2.5-VL~\cite{qwen25vl} is an alternative local VLM.
+    \item \textbf{G6 (UAV imagery):} MRs and the ontology are defined for top-down aerial scenes, first for the ten VisDrone classes and then for the NESCOM ASCEND Tower class set.
+    \item \textbf{G7 (no improvement loop):} validated failing follow-up cases, with their automatically derived ground truth, form a training set for fine-tuning each MUT whose weights are available. The fine-tuned model is then re-tested with the same MRs.
+    \item \textbf{G8 (one model, one dataset):} a model registry and adapter accept several detector formats with a class-map file, and dataset adapters accept new annotation formats. The same campaign is run on each registered model, and moving to NESCOM ASCEND Tower data changes configuration, not core code.
+\end{itemize}
+
+\subsection*{Testing Workflow}
+At run time, the framework executes the following ten steps for each test iteration:
+\begin{enumerate}
+    \item Upload the model under test and the test dataset.
+    \item Extract the scene context of a source image (OneFormer segmentation and a Qwen VLM description).
+    \item Retrieve MR candidates from the clustered MR knowledge base using RAG.
+    \item Select an MR and its configuration adaptively with the contextual bandit.
+    \item Generate the follow-up test case with deterministic transforms or an image-editing model.
+    \item Record the test-case modification, including the edit mask and the derived ground truth.
+    \item Validate the generated test case with the quality gate (Section~\ref{sec:validation-research}).
+    \item Accept or reject the test case, repairing and retrying a rejected case up to a fixed limit.
+    \item Execute the model on the source and follow-up images and detect violations of the MR.
+    \item Store the feedback, update the bandit's rewards and the test memory, and repeat.
+\end{enumerate}
+
+\textbf{Contribution statement.} \emph{Existing MT approaches automate MR generation or MR selection, but remain weak for UAV object detection, where relations must be object-level, edits are often invalid and failures are not fed back into the model. We contribute an offline, model-agnostic agentic framework that combines scene-aware MR generation, contextual-bandit selection, a layered validation gate and fine-tuning, and we evaluate it on several detectors, first on VisDrone-DET and then on NESCOM ASCEND Tower data and custom models on their offline GPU systems, using MR validity, gate pass rate and human agreement, valid violations found under an equal budget, and the accuracy gain of the fine-tuned model.}
+
+The contributions above are proposed; their effectiveness will be measured against fixed-order and random selection and against discard-only validation, as defined in the success criteria (Section~\ref{sec:success}).
+
+\section{Complex Computing Problem}
+The project meets the characteristics of a complex computing problem as follows:
+\begin{itemize}
+    \item \textbf{Depth of knowledge required:} the solution draws on software testing theory (test oracles and metamorphic relations), deep-learning object detection, LLM and VLM prompting and retrieval, diffusion-based image editing, and reinforcement learning (contextual bandits).
+    \item \textbf{No obvious solution:} there is no established oracle for an object detector on a generatively edited image. The expected output of each follow-up has to be derived rather than looked up.
+    \item \textbf{Conflicting requirements:} more diverse generative MRs increase failure discovery but also the rate of invalid images (AutoMT validates fewer than half), and larger editing models improve realism but exceed local GPU memory. Exploration and exploitation must also be balanced in MR selection.
+    \item \textbf{Uncertainty in components:} the LLM, the VLM validators and the image editors are themselves imperfect. A reported violation may be caused by the editor or validator rather than by the model under test, and the framework must keep these cases separate.
+    \item \textbf{Interdependent sub-problems:} the quality of selection depends on the reward, the reward depends on validation, and validation depends on the editing quality. A weakness in one stage propagates to the next.
+    \item \textbf{Beyond existing standards:} no standard defines robustness acceptance for UAV detectors under semantic scene changes, so the evaluation criteria must be designed and justified as part of the project.
+\end{itemize}
+
+\section{Technical Challenges}
+\begin{enumerate}
+    \item \textbf{Generative edit quality on UAV images.} FLUX.1-Fill and similar editors are trained mostly on ground-level photographs. Inserting a correctly scaled, top-down car or pedestrian into a high-altitude UAV image is harder than inserting a roadside object in a driving frame. AutoMT already reports only 46--50\% manipulation verification in its easier setting.
+    \item \textbf{Small, dense objects.} Many VisDrone objects occupy only a few pixels. Small localisation shifts produce large IoU changes, so violation thresholds that are too strict will report false violations.
+    \item \textbf{Defining detection-level relations.} Relations must state precisely which detections should change, and by how much. Natural model variability must be distinguished from genuine violations.
+    \item \textbf{Validator reliability.} The VLM checks used for scenario alignment and manipulation verification can be wrong. We will need a human-reviewed sample to estimate their accuracy (success criterion SC3).
+    \item \textbf{Bandit cold start and reward design.} With many MRs and few iterations, the bandit's early choices are close to random. The reward must also avoid encouraging MRs that ``succeed'' only by producing invalid images.
+    \item \textbf{Hallucinated or unexecutable MRs.} LLM-generated MRs may reference objects that cannot be inserted or relations that cannot be checked. They must be validated against the ontology and schema before entering the selector.
+    \item \textbf{Compute limits.} A 12-billion-parameter diffusion editor, an 8-billion-parameter LLM, a VLM and the detector cannot all reside in GPU memory at once. Model loading, quantisation and batching must be scheduled.
+\end{enumerate}
+
+\section{Research Findings and Design Decisions}
+Table~\ref{tab:findings} summarises how specific findings from the literature influenced the design.
+
+\begin{table}[h]
+\centering
+\caption{Research findings and the resulting design decisions}
+\label{tab:findings}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{1.8cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Finding} & \textbf{Source} & \textbf{Design decision} \\
+\midrule
+Ontology-constrained Given--When--Then MRs gave higher validation rates than unconstrained LLM generation (e.g.\ 47.90\% vs.\ 19.64--32.10\% in California). & AutoMT & Constrain LLM MR generation with a UAV-specific ontology and a fixed MR schema. \\
+\addlinespace
+Fewer than half of generated follow-ups pass validation; manipulation verification is the weakest check. & AutoMT & Treat the validation gate as a core module and add a repair cycle before discarding. \\
+\addlinespace
+MR verdicts agree with humans in only 66.2\% of cases. & AutoMT & Report violations as potential failures with evidence, and measure validator agreement on a human-reviewed sample. \\
+\addlinespace
+A contextual bandit lowered detector precision to 23.1\% vs.\ 36.3\% for random selection, with little overhead. & Spieker \& Gotlieb & Use a contextual bandit for MR selection, and compare it with random and fixed-order baselines. \\
+\addlinespace
+A second bandit with a decaying reward locates the smallest failing parameter. & Spieker \& Gotlieb & Use per-MR parameter bandits to report robustness boundaries for parameterised MRs. \\
+\addlinespace
+Violation-vector clustering recovers MR categories (ARI 0.81 vs.\ 0.08 for input similarity), and clusters depend on the model architecture. & SAME & Record per-image violation vectors, and measure MR redundancy separately for each registered MUT rather than assuming it. \\
+\addlinespace
+Validation and fixing cycles improved LLM follow-up generation by up to 35.57 percentage points. & Cañizares et al. & Wrap MR generation and follow-up generation in evaluate-and-fix loops with an iteration limit. \\
+\addlinespace
+AutoMT's agents rely on GPT-4o, but it also used Qwen3-8B successfully for MR extraction. & AutoMT & Use locally hosted Qwen models so that sponsor data remains offline. \\
+\addlinespace
+Prioritisation works better when it is class-aware, and attention drift can reveal problems even when labels do not change. & CUI-MTP & Include the object class in the bandit context and report failures per class. \\
+\addlinespace
+Pixel, embedding and VLM checks each miss different kinds of invalid edits. & Validation review (Section~\ref{sec:validation-research}) & Use a layered quality gate, calibrated and monitored against human review. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Iteration 2 research-to-design decisions}
+The previously cited Qwen3-VL work~\cite{qwen3vl} provides context for using image-conditioned scene descriptions and paired-image review. In the current workflow, annotations and allowed operation schemas constrain generation independently of the model's prose. Keeping the scenario decision separate from edit success and label validity operationalizes the layered evaluation discussed in Section~\ref{sec:validation-research}. The CLIP-based measures discussed there remain candidate research baselines. A paired-image VLM decision should be compared with human labels before it is used to gate detector scoring. Conventional detection metrics and policy baselines remain necessary controls for interpreting measured violations.

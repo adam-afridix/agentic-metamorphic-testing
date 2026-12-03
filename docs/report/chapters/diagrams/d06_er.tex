@@ -1,0 +1,30 @@
+\begin{tikzpicture}[
+    ent/.style={draw, rectangle split, rectangle split parts=2, rectangle split part fill={gray!20,white},
+                text width=3.0cm, font=\scriptsize, align=left, inner sep=2.5pt},
+    rel/.style={semithick},
+    card/.style={font=\tiny\bfseries, inner sep=1pt}
+]
+% Row 1
+\node[ent] (model) at (1.75,0) {\centering\textbf{MODEL}\nodepart{two}\underline{model\_id} (PK)\\campaign\_id (FK)\\format, weights\_digest\\class\_map, access};
+\node[ent] (camp) at (5.5,0) {\centering\textbf{CAMPAIGN}\nodepart{two}\underline{campaign\_id} (PK)\\ontology, policy\\budget, seed};
+\node[ent] (src) at (9.25,0) {\centering\textbf{SOURCE\_IMAGE}\nodepart{two}\underline{source\_id} (PK)\\campaign\_id (FK)\\split, path, gt};
+\node[ent] (mr) at (13.0,0) {\centering\textbf{MR}\nodepart{two}\underline{mr\_id} (PK)\\given, when, then\\gt\_rule, tolerance, origin};
+
+% Row 2
+\node[ent] (pred) at (1.75,-3.6) {\centering\textbf{PREDICTION}\nodepart{two}\underline{pred\_id} (PK)\\model\_id (FK)\\image\_ref, boxes};
+\node[ent] (ver) at (5.5,-3.6) {\centering\textbf{VERDICT}\nodepart{two}\underline{step\_id} (PK, FK)\\\underline{model\_id} (PK, FK)\\label, evidence, reward};
+\node[ent] (step) at (9.25,-3.6) {\centering\textbf{STEP}\nodepart{two}\underline{step\_id} (PK)\\campaign\_id, source\_id,\\mr\_id (FK)\\followup\_path, derived\_gt\\validation, policy};
+\node[ent] (rev) at (13.0,-3.6) {\centering\textbf{REVIEW}\nodepart{two}\underline{review\_id} (PK)\\step\_id (FK)\\reviewer, mr\_valid\\image\_label};
+
+% Relationships with cardinalities
+\draw[rel] (camp.west) -- node[card, pos=0.15, above] {1} node[card, pos=0.85, above] {N} (model.east);
+\draw[rel] (camp.east) -- node[card, pos=0.15, above] {1} node[card, pos=0.85, above] {N} (src.west);
+\draw[rel] (model.south) -- node[card, pos=0.15, right] {1} node[card, pos=0.85, right] {N} (pred.north);
+\draw[rel] (model.south east) -- node[card, pos=0.15, above right] {1} node[card, pos=0.85, above right] {N} (ver.north west);
+\draw[rel] (camp.south east) -- node[card, pos=0.15, above right] {1} node[card, pos=0.85, above right] {N} (step.north west);
+\draw[rel] (src.south) -- node[card, pos=0.15, right] {1} node[card, pos=0.85, right] {N} (step.north);
+\draw[rel] (mr.south west) -- node[card, pos=0.15, above left] {1} node[card, pos=0.85, above left] {N} (step.north east);
+\draw[rel] (step.west) -- node[card, pos=0.15, above] {1} node[card, pos=0.85, above] {N} (ver.east);
+\draw[rel] (pred.east) -- node[card, pos=0.15, above] {2} node[card, pos=0.85, above] {N} (ver.west);
+\draw[rel] (step.east) -- node[card, pos=0.15, above] {1} node[card, pos=0.85, above] {N} (rev.west);
+\end{tikzpicture}

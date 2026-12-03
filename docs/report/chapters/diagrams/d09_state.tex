@@ -1,0 +1,42 @@
+\begin{tikzpicture}[
+    st/.style={draw, rounded corners=6pt, align=center, font=\scriptsize, text width=1.7cm, minimum height=0.75cm, inner sep=2pt},
+    tr/.style={mmarr},
+    tl/.style={font=\tiny, inner sep=1pt, align=center}
+]
+% Initial and main path
+\fill (0.25,0) circle (0.12);
+\node[st] (plan) at (1.65,0) {Planned};
+\node[st] (gen)  at (4.05,0) {Generated};
+\node[st] (vali) at (6.45,0) {Validating};
+\node[st] (acc)  at (8.85,0) {Accepted};
+\node[st] (exe)  at (11.25,0) {Executed\\(per MUT)};
+
+% Outcomes
+\node[st, fill=green!10] (pass) at (13.85,1.2)  {Pass};
+\node[st, fill=red!8]    (viol) at (13.85,0)    {Violation};
+\node[st, fill=gray!12]  (inco) at (13.85,-1.2) {Inconclusive};
+
+% Rejection branch
+\node[st, fill=red!5] (rej)  at (6.45,-2.3) {Rejected};
+\node[st] (repa) at (4.05,-2.3) {Repairing};
+\node[st, fill=gray!12] (disc) at (8.85,-2.3) {Discarded};
+
+% Final state of the discard branch; Pass, Violation and Inconclusive are terminal
+\draw (8.85,-3.5) circle (0.14); \fill (8.85,-3.5) circle (0.08);
+\node[tl, anchor=north] at (13.85,-1.65) {terminal states,\\stored with evidence};
+
+\draw[tr] (0.37,0) -- (plan);
+\draw[tr] (plan) -- node[tl, above=0.42cm] {MR and\\params selected} (gen);
+\draw[tr] (gen) -- node[tl, above=0.42cm] {record\\modification} (vali);
+\draw[tr] (vali) -- node[tl, above=0.42cm] {all checks\\pass} (acc);
+\draw[tr] (acc) -- node[tl, above=0.42cm] {run MUTs} (exe);
+\draw[tr] (exe.east) -- (pass.west);
+\draw[tr] (exe.east) -- (viol.west);
+\draw[tr] (exe.east) -- (inco.west);
+\draw[tr] (vali.south) -- node[tl, right] {a check fails} (rej.north);
+\draw[tr] (rej.west) -- node[tl, below=0.42cm] {repairs $<k$} (repa.east);
+\draw[tr] (repa.north) -- node[tl, left] {regenerate} (gen.south);
+\draw[tr] (rej.east) -- node[tl, below=0.42cm] {repairs $=k$} (disc.west);
+\draw[tr] (disc.south) -- (8.85,-3.36);
+\draw[tr] (vali.south east) to[out=-30, in=200] node[tl, below, pos=0.6] {checks conflict} (inco.west);
+\end{tikzpicture}

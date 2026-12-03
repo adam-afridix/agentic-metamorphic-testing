@@ -1,0 +1,48 @@
+\begin{tikzpicture}[
+    act/.style={draw, rounded corners=6pt, align=center, font=\scriptsize, text width=4.6cm, minimum height=0.7cm, inner sep=2pt},
+    dec/.style={draw, diamond, aspect=2.4, align=center, font=\tiny, inner sep=1pt, text width=1.7cm},
+    flow/.style={mmarr},
+    lbl/.style={font=\tiny, inner sep=1pt, fill=white}
+]
+\fill (4.6,0.55) circle (0.13);
+\node[act] (gen) at (4.6,-0.3) {Generated follow-up and derived GT received};
+\node[act] (s1) at (4.6,-1.45) {1. Schema and precondition check (deterministic)};
+\node[act] (s2) at (4.6,-2.6) {2. Region preservation outside the mask (SSIM / LPIPS)};
+\node[act] (s3) at (4.6,-3.75) {3. Scenario alignment (CLIP image similarity)};
+\node[act] (s4) at (4.6,-4.9) {4. Manipulation check (CLIP text score; open-vocabulary detector that is not the MUT)};
+\node[act] (s5) at (4.6,-6.1) {5. Logical alignment of Given--When--Then};
+\node[dec] (conf) at (4.6,-7.4) {checks conflict?};
+\node[act] (vlm) at (4.6,-8.75) {6. Optional local VLM judge};
+\node[act, fill=green!10] (acc) at (4.6,-9.9) {Accept: send to MUTs (all registered models)};
+\node[act, fill=gray!12, text width=1.9cm] (inc) at (1.15,-7.4) {Inconclusive; kept; no reward};
+
+% Reject collector
+\node[act, fill=red!8, text width=3.2cm] (rej) at (10.9,-3.75) {Reject; store reason};
+\node[dec] (rep) at (10.9,-5.6) {repairs $< k$?};
+\node[act, text width=3.2cm] (fix) at (10.9,-1.45) {Repair prompt or mask using the failure reason};
+\node[act, fill=gray!12, text width=3.2cm] (disc) at (10.9,-9.9) {Discard; keep for gate statistics};
+
+\draw[flow] (4.6,0.42) -- (gen);
+\draw[flow] (gen) -- (s1);
+\draw[flow] (s1) -- node[lbl, right] {pass} (s2);
+\draw[flow] (s2) -- node[lbl, right] {pass / no mask} (s3);
+\draw[flow] (s3) -- node[lbl, right] {pass} (s4);
+\draw[flow] (s4) -- node[lbl, right] {pass} (s5);
+\draw[flow] (s5) -- (conf);
+\draw[flow] (conf) -- node[lbl, right] {no} (vlm);
+\draw[flow] (vlm) -- node[lbl, right] {pass} (acc);
+\draw[flow] (conf) -- node[lbl, above] {yes} (inc);
+
+% Fail edges into the reject collector
+\coordinate (bus) at (8.3,0);
+\foreach \s in {s1,s2,s3,s4,s5} \draw[semithick] (\s.east) -- (\s.east -| bus);
+\draw[semithick] (vlm.east) -- (vlm.east -| bus);
+\draw[semithick] (bus |- s1.east) -- (bus |- vlm.east);
+\draw[flow] (bus |- rej.west) -- (rej.west);
+\node[lbl, rotate=90] at (8.3,-6.9) {fail};
+
+\draw[flow] (rej) -- (rep);
+\draw[flow] (rep.east) -- node[lbl, above] {yes} ++(1.5,0) |- (fix.east);
+\draw[flow] (fix.north) |- node[lbl, pos=0.3, right] {regenerate} (gen.east);
+\draw[flow] (rep.south) -- node[lbl, right] {no} (disc.north);
+\end{tikzpicture}

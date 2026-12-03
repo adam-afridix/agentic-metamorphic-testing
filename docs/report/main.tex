@@ -1,0 +1,146 @@
+\documentclass{fast-nuces-bs}
+%\documentclass{article}
+
+\usepackage{blindtext}
+\usepackage{mathptmx}% Times Roman font
+\usepackage{calligra}% Script-style font for authorized typed signatures
+\usepackage[T1]{fontenc}
+\usepackage{lipsum} 
+\usepackage{sectsty}
+\usepackage{tikz-uml}
+\usepackage{titlesec}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{xurl}
+\usepackage{pdfpages}
+\usetikzlibrary{positioning, arrows.meta, shapes.geometric, shapes.multipart, fit, backgrounds, calc}
+\tikzset{
+  mmbox/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, inner sep=3pt},
+  mmarr/.style={-{Stealth[length=1.8mm]}, semithick},
+  mmret/.style={-{Stealth[length=1.6mm, open]}, dashed},
+  mmdash/.style={-{Stealth[length=1.8mm]}, dashed},
+  mmlabel/.style={font=\tiny, fill=white, inner sep=1pt},
+  mmdone/.style={fill=green!28},
+  mmpart/.style={fill=green!9},
+  mmactor/.pic={
+    \draw (0,0.62) circle (0.14);
+    \draw (0,0.48) -- (0,0.12);
+    \draw (-0.22,0.36) -- (0.22,0.36);
+    \draw (0,0.12) -- (-0.16,-0.16);
+    \draw (0,0.12) -- (0.16,-0.16);
+  },
+}
+% Status legend for design diagrams: \mmlegend{x}{y}
+\newcommand{\mmlegend}[2]{%
+  \node[draw, mmdone, minimum width=0.45cm, minimum height=0.28cm, inner sep=0pt] (lgA) at (#1,#2) {};
+  \node[font=\tiny, anchor=west] at (lgA.east) {Done};
+  \node[draw, mmpart, minimum width=0.45cm, minimum height=0.28cm, inner sep=0pt] (lgB) at ($(#1,#2)+(2.3,0)$) {};
+  \node[font=\tiny, anchor=west] at (lgB.east) {Partly done};
+  \node[draw, fill=white, minimum width=0.45cm, minimum height=0.28cm, inner sep=0pt] (lgC) at ($(#1,#2)+(4.6,0)$) {};
+  \node[font=\tiny, anchor=west] at (lgC.east) {Planned};
+}
+\setlength{\emergencystretch}{2em}
+
+% IEEEtran produces numeric labels; the class loads natbib in author-year mode.
+\setcitestyle{numbers,square}
+\hypersetup{hypertexnames=false}
+\setlength{\headheight}{14pt}
+\addtolength{\topmargin}{-2pt}
+
+% Marks project-specific information that the team still has to confirm.
+\newif\ifreportdraft
+\reportdrafttrue % Switch to \reportdraftfalse after closing the tracked items.
+\newcommand{\todo}[1]{\ifreportdraft\textcolor{red}{[#1]}\fi}
+\newcommand{\reporttodo}[2]{\ifreportdraft\par\smallskip\noindent
+  \textcolor{red!70!black}{\textbf{#1} --- #2}\par\smallskip\fi}
+
+% Information about the Thesis 
+% -----------------------------------------------------------------------------
+% (All are compulsory, do not delete any line other than author Information)
+% For e.g., usually there are 3 students in a group, so leave authorone, 
+% authortwo, and authorthree, and delete authorfour.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\department{FAST School of Computing}
+\faculty{Computer Science}
+\degreeyear{}
+\degreemonth{}
+\degreename{Computer Science}
+\campuscity{Islamabad}
+\authorone{Adam Afridi}{23I-0055}
+\authortwo{Saim Ali Abbasi}{23I-2065}
+\authorthree{Hanzlah Hassan}{23I-0085}
+\supervisor{Dr. Atif Aftab Ahmed Jilani}
+\sessionduration{2023-2027}
+%\cosupervisor{Mr./ Ms./ Dr. Supervisor Name (please remove if not applicable)}
+\deanname{Dr. Dean Computing}
+\directorname{Dr. Director of the Campus}
+\hodname{Dr. Head of Computer Science Department}
+\fypcoordinatorname{Name of FYP Coordinator}
+\title{Metamorph: An Agentic Metamorphic Testing Framework for Computer Vision Models}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% Short names used by the front-matter chapters.
+\makeatletter
+\newcommand{\projecttitle}{\@title}
+\newcommand{\studentone}{\@authoronename\ (\@authoroneroll)}
+\newcommand{\studenttwo}{\@authortwoname\ (\@authortworoll)}
+\newcommand{\studentthree}{\@authorthreename\ (\@authorthreeroll)}
+\makeatother
+\newcommand{\sponsor}{NESCOM ASCEND Tower, National University of Sciences and Technology (NUST)}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Former document starts below this
+\begin{document}
+
+%\begin{acknowledgements}
+%	Your acknowledgments here
+%\end{acknowledgements}
+
+%\begin{abstract}
+%Briefly state the (1) research problem, (2) methodology, (3) key results, and (4) conclusion. Generally, abstracts are between 150 and 200 words–roughly 10-15 sentences.
+%\end{abstract}
+
+\cleardoublepage
+\pagenumbering{roman}
+\input{chapters/01_students_submission}
+\input{chapters/02_anti_plagiarism}
+\input{chapters/03_authors_declaration}
+\input{chapters/04_abstract}
+\input{chapters/05_acknowledgments}
+\input{chapters/06_executive_summary}
+\tableofcontents
+\listoffigures
+\listoftables
+\input{chapters/07_abbreviations}
+
+\cleardoublepage
+\pagenumbering{arabic}
+\input{chapters/chapter1_introduction}
+\input{chapters/chapter2_research}
+\input{chapters/chapter3_iteration_plan}
+\input{chapters/chapter4_requirements}
+\input{chapters/chapter5_design}
+\input{chapters/chapter6_iteration1}
+\input{chapters/chapter7_iteration2}
+\input{chapters/chapter8_testing}
+\input{chapters/chapter9_experiments}
+\input{chapters/chapter9_development_evidence}
+\input{chapters/chapter11_user_manual}
+\input{chapters/chapter10_fyp2_plan}
+\input{chapters/conclusion}
+
+\appendix
+\input{chapters/appendix_action_register}
+\input{chapters/appendix_requirements}
+\input{chapters/appendix_test_cases}
+\input{chapters/appendix_repository}
+\input{chapters/appendix_diagrams}
+\input{chapters/appendix_meetings}
+
+\bibliographystyle{IEEEtran}
+\bibliography{references/references}
+\end{document}
+

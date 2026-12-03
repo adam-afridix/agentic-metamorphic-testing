@@ -1,0 +1,50 @@
+\chapter{Meeting and Progress Evidence}
+\label{app:meetings}
+
+Table~\ref{tab:meetings} records the meetings with the supervisor, Dr.\ Atif Aftab Ahmed Jilani, and with the NESCOM ASCEND Tower supervisor, Dr.\ Rabnawaz, that shaped the idea, scope, use cases and design, together with the two panel evaluations.
+
+{\small\setlength{\tabcolsep}{3pt}
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.11\textwidth} >{\raggedright\arraybackslash}p{0.18\textwidth} >{\raggedright\arraybackslash}p{0.24\textwidth} >{\raggedright\arraybackslash}p{0.35\textwidth}}
+\caption{Meeting log}
+\label{tab:meetings}\\
+\toprule
+\textbf{Date} & \textbf{With} & \textbf{Topic} & \textbf{Outcome} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Date} & \textbf{With} & \textbf{Topic} & \textbf{Outcome} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+6 Aug 2026 & Supervisor & Idea clarification & Agreed to build an agentic framework that tests trained vision models with metamorphic relations instead of training a new model; AutoMT chosen as the main base paper \\
+\addlinespace
+13 Aug 2026 & Dr.\ Rabnawaz (NESCOM ASCEND Tower) & Their problem & Their detection models must be checked for robustness before use, without labelling every new image, on offline GPU systems where the data cannot leave their premises \\
+\addlinespace
+20 Aug 2026 & Supervisor & Literature and research questions & Four base papers fixed (AutoMT, contextual-bandit selection, SAME, LLM validate-and-fix); research questions Q1--Q4 drafted \\
+\addlinespace
+27 Aug 2026 & Dr.\ Rabnawaz (NESCOM ASCEND Tower) & Further idea clarification and scope & Testing of several detectors, including their custom models, required rather than one fixed model; fine-tuning only where weights are supplied; their dataset to be provided later \\
+\addlinespace
+3 Sep 2026 & Supervisor & Architectural design & Ten-step agentic loop and modules M1--M12 agreed; local Qwen models and no cloud APIs; generative edits behind a validation gate \\
+\addlinespace
+9 Sep 2026 & Dr.\ Rabnawaz (NESCOM ASCEND Tower) & Use cases & UAV traffic monitoring, enforcement, vulnerable road users and crowd monitoring confirmed as the use cases; offline operation on their GPU systems added as a use case (UC-10) \\
+\addlinespace
+14 Sep 2026 & Proposal panel & Proposal defence & Rejected; actions A1--A9 raised \\
+\addlinespace
+19 Sep 2026 & Supervisor & Framing after the rejection (A6) & UAV aerial surveillance fixed as the domain, with VisDrone-DET for development and YOLOv8n as the first reference model; segmentation, classification and tracking limited to the adapter interface \\
+\addlinespace
+24 Sep 2026 & Supervisor and Dr.\ Rabnawaz & Scope finalisation and re-defence plan & Scope table, metamorphic scenarios and success criteria finalised; NESCOM ASCEND Tower data as the FYP-2 target domain; data-access conditions agreed (Section~\ref{sec:risks}) \\
+\addlinespace
+5 Oct 2026 & Proposal panel & Proposal re-defence & Approved; actions A10--A12 raised \\
+\addlinespace
+13 Oct 2026 & Supervisor & Iteration~1 plan and Mid-1 rehearsal (A12) & Module ownership re-cut along the pipeline (Section~\ref{sec:work-breakdown}); conventional baseline moved to Iteration~2; presentation rehearsed \\
+\end{longtable}
+}
+
+The emails of the two panel decisions are kept with this appendix in the submission pack. Panel remarks are not quoted beyond what Chapter~3 already gives.
+
+\clearpage
+\section{FYP Tracking Form}
+\label{app:tracking-form}
+The completed FYP tracking form is reproduced below as progress documentation.
+\includepdf[pages=-,pagecommand={},fitpaper=true]{FYP tracking form.pdf}

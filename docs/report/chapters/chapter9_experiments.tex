@@ -1,0 +1,29 @@
+\chapter{Experimental Results and Discussion}
+\label{ch:experiments}
+\section{Recorded observations}
+The local \texttt{verification-E9Ylft} artifact contains two distinct paths. Its fresh generation output has three records, all with status error. Its \texttt{cached-edit} subdirectory contains one accepted pool, one selected relation, one executed deterministic rotation and one scenario pass. The archived judge reason reported that the underlying road scene remained consistent after the ten-degree rotation. This is a single comparator observation. A fresh CPU replay of the archived selection produced a new follow-up image and label file in a temporary output directory with Ollama unavailable. The replay executed one code edit with zero errors and performed no fresh generation or selection. The cached output does not establish the fresh generator's success rate beyond those three attempts, detector robustness, or human-validator agreement.
+
+\section{Controlled evaluation protocol}
+Use a fixed versioned public VisDrone split and a registered detector with an explicit class map. Freeze input selection, resolution, confidence, IoU, transformations and seeds before running. Store output manifests with source IDs, revisions, model checkpoint identities, settings, device, stage runtime and exclusion reasons. Separate calibration images from evaluation images, including all derived images of the same source. Keep budgets equal by attempted test, report valid-test denominators and record invalid or unscored attempts separately.
+
+\begin{table}[!htbp]
+\centering
+\caption{Evaluation measures and evidence state}
+\begin{tabularx}{\textwidth}{p{.22\textwidth}Xp{.18\textwidth}}
+\toprule Evaluation & Measures and comparison & Evidence \\
+\midrule
+Conventional evaluation & Precision, recall, mAP at IoU 0.5 and 0.5--0.95, per-class support and errors & Pending \\
+Selection policies & Random, fixed order, contextual bandit; valid executions, unique violations, cumulative reward and time & Pending \\
+Quality gate & Blinded human review, agreement, false accept/reject, inconclusive cases and threshold sensitivity & One archived scenario decision \\
+Failure profiling & Counts and conditional rates by MR, parameter, detector, class and scene; inspect outliers & Pending detector scoring \\
+Performance & Per-stage latency, throughput and peak host/GPU memory, with cold and warm runs & Pending controlled run \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\reporttodo{TODO-EXP-001}{Run equal-budget policy evaluation after real detector reward and verdicts are available.}
+\reporttodo{TODO-EXP-002}{Collect the held-out conventional detector baseline and per-class support.}
+\reporttodo{TODO-EXP-003}{Obtain blinded human gate labels and separate edit success, scene alignment and label validity.}
+\reporttodo{TODO-EXP-004}{Publish stage timings and detector failure profiles with run provenance.}
+
+\section{Threats to validity}
+A single cached image cannot represent the VisDrone population. Fresh generation failures create selection bias if excluded from denominators. A VLM may confuse geometric change with scene drift, and an unchanged edit can pass the scene check. COCO and VisDrone class coverage differs, so unmapped classes must be reported with their support. Reproducibility depends on checkpoint versions, runtime settings and held-out source grouping. Quantization and GPU-specific kernels limit comparability across machines.

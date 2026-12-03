@@ -1,0 +1,41 @@
+\begin{tikzpicture}[
+    art/.style={draw, fill=white, align=left, font=\tiny, text width=#1, inner sep=2pt},
+    art/.default=2.9cm,
+    tl/.style={font=\tiny, inner sep=1pt, align=center, fill=white}
+]
+% A 3-D node: front face from (x1,y1) to (x2,y2) with depth d
+\newcommand{\mmnode}[5]{%
+  \draw[fill=gray!8] (#1,#2) rectangle (#3,#4);
+  \draw[fill=gray!20] (#1,#2) -- ++(#5,#5) -- ($(#3,#2)+(#5,#5)$) -- (#3,#2) -- cycle;
+  \draw[fill=gray!30] (#3,#2) -- ++(#5,#5) -- ($(#3,#4)+(#5,#5)$) -- (#3,#4) -- cycle;
+}
+
+% Development workstation
+\mmnode{0}{0}{5.0}{-7.4}{0.25}
+\node[font=\scriptsize\bfseries, align=center, anchor=north] at (2.5,-0.1) {\guillemotleft device\guillemotright\\Development workstation};
+\node[font=\tiny, align=center, anchor=north] at (2.5,-0.8) {GTX 1660 Super, 6\,GB; Windows};
+\node[art=4.4cm, anchor=north west] at (0.3,-1.35) {\guillemotleft artifact\guillemotright\ Metamorph source and tests};
+\node[art=4.4cm, anchor=north west] at (0.3,-2.05) {\guillemotleft artifact\guillemotright\ Public MUTs: VisDrone YOLOv8n, Faster R-CNN, EF-DETR};
+\node[art=4.4cm, anchor=north west] at (0.3,-3.05) {\guillemotleft artifact\guillemotright\ Support models: Qwen3-4B (Ollama), MiniLM, CLIP, editor};
+\node[art=4.4cm, anchor=north west] at (0.3,-3.95) {\guillemotleft dataset\guillemotright\ VisDrone-DET (development domain)};
+\node[art=4.4cm, anchor=north west] at (0.3,-4.75) {\guillemotleft execution env\guillemotright\ Python, PyTorch, CUDA};
+\node[art=4.4cm, anchor=north west, fill=yellow!12] (bundle) at (0.3,-5.6) {\guillemotleft artifact\guillemotright\ Offline bundle: wheels, source, support weights, SHA-256 hashes, install script};
+
+% NESCOM ASCEND Tower system
+\mmnode{8.3}{0}{14.6}{-7.4}{0.25}
+\node[font=\scriptsize\bfseries, align=center, anchor=north, text width=5.8cm] at (11.45,-0.1) {\guillemotleft device\guillemotright\\NESCOM ASCEND Tower offline GPU system};
+\node[font=\tiny, align=center, anchor=north] at (11.45,-0.8) {Air-gapped; GPU recorded at first access};
+\node[art=5.7cm, anchor=north west] at (8.6,-1.35) {\guillemotleft execution env\guillemotright\ Python and PyTorch installed from the offline bundle; CUDA matched to their driver};
+\node[art=2.75cm, anchor=north west] at (8.6,-2.35) {\guillemotleft component\guillemotright\ Orchestrator, agents, quality gate (M1--M12)};
+\node[art=2.75cm, anchor=north west] at (11.55,-2.35) {\guillemotleft component\guillemotright\ Local model services: Qwen, CLIP, editor};
+\node[art=2.75cm, anchor=north west, fill=yellow!12] at (8.6,-3.55) {\guillemotleft artifact\guillemotright\ Custom detectors (registry entries, class maps)};
+\node[art=2.75cm, anchor=north west] at (11.55,-3.55) {\guillemotleft artifact\guillemotright\ Reference YOLOv8n for comparison};
+\node[art=5.7cm, anchor=north west] at (8.6,-4.7) {\guillemotleft dataset\guillemotright\ NESCOM ASCEND Tower dataset (not yet provided); ontology and MRs set when it arrives};
+\node[art=5.7cm, anchor=north west] at (8.6,-5.7) {\guillemotleft storage\guillemotright\ Campaign folders, reports and fine-tuned weights; never leave the system};
+
+% Transfer
+\draw[mmarr, thick] (bundle.east) -- ++(1.2,0) |- node[tl, pos=0.75, above] {approved removable media} (8.3,-2.9);
+\node[tl, text width=2.2cm] at (6.65,-4.6) {one-way transfer; hashes checked on arrival};
+\draw[dashed, thick, red!60] (7.9,0.45) rectangle (15.0,-7.7);
+\node[font=\tiny, text=red!70, anchor=north east] at (14.95,-7.72) {no network connection};
+\end{tikzpicture}

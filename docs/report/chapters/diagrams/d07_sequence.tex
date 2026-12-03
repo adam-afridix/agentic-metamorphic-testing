@@ -1,0 +1,63 @@
+\begin{tikzpicture}[
+    head/.style={draw, fill=gray!12, align=center, font=\tiny, text width=1.25cm, minimum height=0.75cm, inner sep=1.5pt},
+    mt/.style={font=\tiny, anchor=south west, inner sep=1pt, fill=white},
+    frame/.style={draw, thin},
+    ftag/.style={draw, fill=white, font=\tiny, anchor=north west, inner sep=1.5pt},
+    guard/.style={font=\tiny, anchor=north west, inner sep=1pt}
+]
+% Lifeline x positions
+\def\xO{0.8}  \def\xS{2.45} \def\xK{4.1} \def\xL{5.75} \def\xT{7.4}
+\def\xG{9.05} \def\xA{10.7} \def\xR{12.35} \def\xM{14.0}
+\def\bottom{-12.9}
+
+% A call: \call{y}{target x}{label}; a return: \back{y}{source x}{label}.
+% Labels start just right of the orchestrator so they never cross its lifeline.
+\newcommand{\call}[3]{\draw[mmarr] (\xO,#1) -- (#2,#1); \node[mt] at (\xO+0.12,#1+0.02) {#3};}
+\newcommand{\back}[3]{\draw[mmret] (#2,#1) -- (\xO,#1); \node[mt] at (\xO+0.12,#1+0.02) {#3};}
+
+\node[head] at (\xO,0) {:Orchestrator\\(M11)};
+\node[head] at (\xS,0) {:Scene\\(M4)};
+\node[head] at (\xK,0) {:MR KB\\(M5)};
+\node[head] at (\xL,0) {:Selector\\(M6)};
+\node[head] at (\xT,0) {:Transforms\\(M7)};
+\node[head] at (\xG,0) {:Gate\\(M8)};
+\node[head] at (\xA,0) {:Adapter + MUT\\(M2)};
+\node[head] at (\xR,0) {:Oracle\\(M9)};
+\node[head] at (\xM,0) {:Test memory};
+\foreach \x in {\xO,\xS,\xK,\xL,\xT,\xG,\xA,\xR,\xM} \draw[dashed, gray] (\x,-0.4) -- (\x,\bottom);
+\draw[fill=white] (\xO-0.07,-0.75) rectangle (\xO+0.07,\bottom+0.2);
+
+\call{-1.0}{\xS}{1: describe(source)}
+\back{-1.45}{\xS}{2: SceneRecord}
+\call{-1.95}{\xK}{3: retrieve(scene)}
+\back{-2.4}{\xK}{4: eligible MRs}
+\call{-2.9}{\xL}{5: select(scene, MRs)}
+\back{-3.35}{\xL}{6: MR, parameters}
+\call{-3.85}{\xT}{7: apply(source, MR)}
+\back{-4.3}{\xT}{8: follow-up image, derived GT}
+\call{-4.8}{\xM}{9: record modification}
+\call{-5.3}{\xG}{10: validate(source, follow-up, MR)}
+\back{-5.75}{\xG}{11: accept / reject / inconclusive}
+
+% alt frame
+\draw[frame] (0.25,-6.1) rectangle (14.6,-11.5);
+\node[ftag] at (0.25,-6.1) {alt};
+\node[guard] at (1.0,-6.15) {[rejected and repairs $<k$]};
+\call{-6.95}{\xT}{12: repair(prompt or mask); continue at 7}
+\draw[dashed] (0.25,-7.3) -- (14.6,-7.3);
+\node[guard] at (1.0,-7.35) {[accepted]};
+
+% loop frame inside the alt
+\draw[frame] (0.45,-7.85) rectangle (14.4,-10.85);
+\node[ftag] at (0.45,-7.85) {loop};
+\node[guard] at (1.25,-7.9) {[for each registered MUT]};
+\call{-8.6}{\xA}{13: predict(source), predict(follow-up)}
+\back{-9.05}{\xA}{14: two I-PRED lists}
+\call{-9.5}{\xR}{15: compare(predictions, MR, derived GT)}
+\back{-9.95}{\xR}{16: Pass / Violation / Inconclusive}
+\call{-10.4}{\xM}{17: store verdict(model\_id)}
+
+\call{-11.15}{\xL}{18: reward(validated verdicts)}
+
+\call{-12.1}{\xM}{19: close step; decrement budget}
+\end{tikzpicture}
