@@ -32,6 +32,22 @@ mr_generation:
     samples: 3
     temperature: 0.7
     seed: 0
+  detector_test:
+    checkpoint: "models/yolov8n.pt"
+    device: "cpu"
+    image_size: 640
+    confidence: 0.25
+    nms_iou: 0.7
+    match_iou: 0.5
+    class_aliases:
+      motor: motorcycle
+  grounding_dino:
+    checkpoint: "models/grounding-dino-base"
+    device: "auto"
+    crop_padding_px: 64
+    box_threshold: 0.25
+    text_threshold: 0.25
+    min_mask_coverage: 0.2
   code_image:
     seed: 0
     max_output_pixels: 16777216

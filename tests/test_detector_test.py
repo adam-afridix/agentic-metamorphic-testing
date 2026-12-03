@@ -1,0 +1,102 @@
+"""Exercise the validated pair gate and the annotation-based detector oracle."""
+
+import hashlib
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+import yaml
+
+import main
+from amt.mr_generation.detector_test import compare_pair
+from amt.mr_generation.visdrone_test_loader import TestImage
+
+
+SETTINGS = {"match_iou": 0.5}
+CAR = {"instance_ref": "frame:0", "class_name": "car", "box_xywh_norm": [0.2, 0.3, 0.2, 0.2]}
+SOURCE_CAR = {"class_name": "car", "box_xyxy_norm": [0.1, 0.2, 0.3, 0.4], "confidence": 0.9}
+FLIPPED_CAR = {**SOURCE_CAR, "box_xyxy_norm": [0.7, 0.2, 0.9, 0.4]}
+
+
+class DetectorTests(TestCase):
+    def test_code_flip_uses_transformed_boxes_and_a_baseline_detection(self):
+        image = TestImage("frame", Path("frame.png"), 100, 100, [CAR])
+        mr = {"type": "code_image", "parameters": {"operation": "horizontal_flip"}}
+        edit = {"annotations": [{**CAR, "status": "kept", "box_xywh_norm": [0.8, 0.3, 0.2, 0.2]}]}
+        for original, edited, expected in (
+            ([SOURCE_CAR], [FLIPPED_CAR], "satisfied"),
+            ([SOURCE_CAR], [SOURCE_CAR], "potential_violation"),
+            ([], [], "inconclusive"),
+        ):
+            with self.subTest(edited=edited, expected=expected):
+                result = compare_pair(original, edited, {"car"}, image, mr, edit, None, SETTINGS)
+                self.assertEqual(result["status"], expected)
+        edit["annotations"][0]["status"] = "clipped"
+        self.assertEqual(compare_pair([SOURCE_CAR], [], {"car"}, image, mr, edit, None, SETTINGS)["status"],
+                         "inconclusive")
+
+    def test_diffusion_requires_review_and_can_check_addition_and_removal(self):
+        image = TestImage("frame", Path("frame.png"), 100, 100, [CAR])
+        mr = {"type": "flux_masked_edit", "parameters": {"operation": "insert", "class_name": "car", "count": 1}}
+        review = {"annotations": [CAR, {**CAR, "instance_ref": "new:1", "box_xywh_norm": [0.8, 0.3, 0.2, 0.2]}]}
+        inputs = ([SOURCE_CAR], [SOURCE_CAR, FLIPPED_CAR], {"car"}, image, mr, {})
+        self.assertEqual(compare_pair(*inputs, None, SETTINGS)["status"], "inconclusive")
+        self.assertEqual(compare_pair(*inputs, review, SETTINGS)["status"], "satisfied")
+        missing = compare_pair([SOURCE_CAR], [SOURCE_CAR], {"car"}, image, mr, {}, review, SETTINGS)
+        self.assertEqual(missing["missed_added_instances"], ["new:1"])
+        mr["parameters"] = {"operation": "remove", "target_ref": "frame:0"}
+        review = {"annotations": [], "removed_source_refs": ["frame:0"]}
+        self.assertEqual(compare_pair([SOURCE_CAR], [], {"car"}, image, mr, {}, review, SETTINGS)["status"],
+                         "satisfied")
+        residual = compare_pair([SOURCE_CAR], [SOURCE_CAR], {"car"}, image, mr, {}, review, SETTINGS)
+        self.assertEqual(residual["residual_removed_predictions"], {"frame:0": [0]})
+        self.assertEqual(compare_pair([], [], {"car"}, image, mr, {}, review, SETTINGS)["status"], "inconclusive")
+
+    def test_cli_only_runs_pairs_with_a_current_pass(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "candidates.jsonl"
+            selection = root / "candidates.selection-I1.jsonl"
+            checkpoint = root / "yolov8n.pt"
+            checkpoint.write_bytes(b"test checkpoint")
+            config = {"checkpoint": str(checkpoint), **SETTINGS}
+            settings = {"code_image": {"seed": 0}, "detector_test": config}
+            selections, gates, edits, images = [], [], [], []
+            for status in ("pass", "fail", "needs_review", "stale"):
+                source, follow_up, labels = (root / f"{status}.{ext}" for ext in ("jpg", "png", "txt"))
+                source.write_bytes(b"source")
+                follow_up.write_bytes(b"follow-up")
+                labels.write_text("", encoding="utf-8")
+                image = TestImage(status, source, 100, 100, [CAR])
+                mr = {"mr_id": f"MR-{status}-I1", "type": "code_image", "parameters": {"operation": "horizontal_flip"}}
+                edit_digest = main.image_edit_input_digest(image, mr, settings["code_image"])
+                edit = {"image_id": status, "mr_id": mr["mr_id"], "status": "executed", "input_sha256": edit_digest,
+                        "image_path": str(follow_up), "label_path": str(labels), "review_status": "not_required",
+                        "annotations": [{**CAR, "status": "kept", "box_xywh_norm": [0.8, 0.3, 0.2, 0.2]}]}
+                signature = main.detector_pair_digest(image, edit, edit_digest, hashlib.sha256(b"follow-up").hexdigest())
+                if status == "stale":
+                    follow_up.write_bytes(b"modified after validation")
+                gates.append({"image_id": status, "mr_id": mr["mr_id"], "iteration": 1,
+                              "status": "pass" if status == "stale" else status, "detector_pair_sha256": signature})
+                selections.append({"image_id": status, "status": "selected", "selected_mr": mr})
+                edits.append(edit)
+                images.append(image)
+            for manifest, rows in ((selection, selections), (selection.with_suffix(".code.jsonl"), edits),
+                                   (selection.with_suffix(".validation-summary.jsonl"), gates)):
+                manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            argv = ["main.py", "--test-detector", "--iteration", "1", "--output", str(output)]
+            config_data = yaml.safe_load((main.PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))
+            config_data["mr_generation"].update(settings)
+            with (patch.object(sys, "argv", argv), patch.object(main, "iter_test_images", return_value=images),
+                  patch("amt.mr_generation.detector_test.LocalDetector") as detector,
+                  patch("yaml.safe_load", return_value=config_data),
+                  patch("builtins.print")):
+                detector.return_value.predict.return_value = [SOURCE_CAR], [FLIPPED_CAR], {"car"}
+                self.assertEqual(main.main(), 0)
+                detector.return_value.predict.assert_called_once_with(root / "pass.jpg", root / "pass.png")
+            rows = selection.with_suffix(".detector-tests.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual({row["image_id"]: row["status"] for row in map(json.loads, rows)},
+                             {"pass": "satisfied", "stale": "stale_validation"})

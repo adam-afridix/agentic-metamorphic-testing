@@ -370,6 +370,69 @@ References: [AutoMT, RQ2](https://arxiv.org/html/2510.19438v1#S4.SS3.SSS2),
 [DICE](https://arxiv.org/html/2505.20405#S3.SS2), and
 [SelfCheckGPT](https://aclanthology.org/2023.emnlp-main.557/).
 
+### Test validated pairs with the local detector
+
+```powershell
+python main.py --validate-all --test-detector --iteration 1 --limit 5
+```
+
+Use `--test-detector` by itself to reuse a saved validation summary. Regenerate
+older summaries with `--validate-all` to bind the approval to the exact source,
+follow-up, and selected MR. Pairs marked failed, in review, or stale do not run
+through the detector. Both images use the same local checkpoint and inference
+settings from `mr_generation.detector_test`. Test results and both prediction
+lists are written to `.detector-tests.jsonl` alongside the saved selection.
+
+For code edits, the test matches each image's predictions to its own annotations
+by class and one-to-one IoU. An eligible object detected on the source is
+expected at its transformed box in the follow-up. Objects cropped out or
+clipped are outside this retention check. A missing source detection cannot
+establish a regression. For diffusion edits, the detector still runs on the
+approved pair. Its result stays `inconclusive` until independent follow-up
+annotations are available. Video MRs require a sequence and an oracle for
+tracking or temporal behavior.
+
+### Propose FLUX annotation boxes with Grounding DINO
+
+Download the local weights and processor files once from the project Python
+environment:
+
+```powershell
+hf download IDEA-Research/grounding-dino-base --include "*.json" "vocab.txt" "model.safetensors" --local-dir models/grounding-dino-base
+python main.py --validate-all --propose-flux-boxes --iteration 1 --limit 5
+```
+
+Run just `--propose-flux-boxes` if validation is already saved. The model
+queries the MR class on a padded crop from the edited image and saves boxes
+overlapping the FLUX mask to `.flux-box-proposals.jsonl`. Each proposal
+includes full-image coordinates, confidence, and overlapping source IDs for
+review. The default device uses CUDA when available. When combined with
+editing, the entry point releases the diffusion pipelines before the proposal
+stage.
+
+Store reviewed diffusion annotations in the matching
+`.reviewed-follow-up.jsonl` file. Each approved row must contain `status:
+approved`, `image_id`, `mr_id`, and the `detector_pair_sha256` from the
+validation summary. Add an `annotations` list with each visible object's
+`instance_ref`, VisDrone `class_name`, and normalized
+`box_xywh_norm` (center x, center y, width, height). Keep the source reference
+for retained objects and assign fresh references to additions or replacements.
+Account for the remaining source objects with `removed_source_refs` for an
+intentional removal or replacement and `excluded_source_refs` for reviewed
+objects outside the scoring scope, such as an object made completely invisible.
+Review or correct each proposed box before copying its annotation fields.
+Confirm removals visually and check neighboring labels. An empty result means
+Grounding DINO supplied no proposals. It does not establish that the object is
+absent. After approval, run `--test-detector` with the same iteration.
+
+The default checkpoint uses COCO classes. The test matches identical class
+names first and uses configured aliases for known equivalents. The report lists
+unmapped classes and untested edit targets. Use a VisDrone-trained checkpoint
+for full VisDrone class coverage. A same-class replacement can test whether
+the replacement is detected, while its instance identity stays inconclusive.
+A `potential_violation` is a detector result to inspect at the configured
+thresholds.
+
 ## MR selection (Hanzlah)
 
 Needs `sentence-transformers` and `faiss-cpu` (in `requirements.txt`; they download `all-MiniLM-L6-v2`, about 90 MB, on first use). The bandit and the simulated-reward demo need no LLM; only `--modes hybrid` needs Ollama.

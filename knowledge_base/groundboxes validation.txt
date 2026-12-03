@@ -1,11 +1,11 @@
-FUTURE OPTION: BOUNDING-BOX VALIDATION FOR FLUX-EDITED IMAGES
-============================================================
+BOUNDING-BOX PROPOSALS FOR FLUX-EDITED IMAGES
+==========================================
 
 Status
 ------
-Documented for possible later use. This is NOT part of the current workflow.
-For now, continue with the previously agreed approach and do not add this
-verification pipeline to the active MR execution flow.
+Run main.py with --propose-flux-boxes and the iteration number to propose boxes
+for saved FLUX edits that passed validation. Add --validate-all to update
+validation during the same run. The proposals go into .flux-box-proposals.jsonl.
 
 Purpose
 -------
@@ -14,24 +14,20 @@ pixels. It does not provide the final object's exact bounding box or verified
 ground-truth annotation. This future workflow records a way to propose and
 review boxes for FLUX-generated objects.
 
-Possible future workflow
-------------------------
+Workflow
+--------
 1. Before editing, preserve the source image and annotations, FLUX edit mask,
    requested object class, and intended placement region.
 2. Generate the edited image with FLUX and retain its prompt, mask, settings,
    seed, and model/checkpoint version.
-3. Use an independent open-set detector, such as Grounding DINO, to propose a
-   bounding box for the inserted object from the edited image and a class-text
-   query.
-4. Optionally pass that proposed box to a promptable segmenter, such as SAM 2,
-   to obtain a candidate object mask. Derive a tight box around the segmented
-   pixels and check that it is consistent with the intended edit region.
-5. Review the proposed class, mask, and box. Human correction/approval is
-   required for uncertain cases, including small or overlapping objects.
-6. Check that annotations for protected objects outside the edit region remain
-   valid. Save approved labels as the follow-up image's ground truth.
-7. Store the approved image and annotations with the generation and review
-   metadata so the test can be reproduced and audited.
+3. Run the local Grounding DINO Base checkpoint on a padded crop of the edited
+   image with the MR's class query. Keep candidate boxes that overlap the edit
+   mask and record them in full-image coordinates.
+4. Review or correct the proposed class and box. For removal or replacement,
+   verify whether the original object is absent. Check the neighboring labels.
+5. Save approved labels and the proposal's detector_pair_sha256 in
+   .reviewed-follow-up.jsonl. The README documents the annotation fields.
+6. Run --test-detector to compare YOLO predictions against the approved labels.
 
 Important limitations
 ---------------------
@@ -42,8 +38,8 @@ Important limitations
 - Do not use the detector under test to create its own ground-truth labels.
 - Do not use OneFormer to segment an object that does not yet exist in the
   source image. The post-edit proposal step operates on the generated image.
-- This file is a future design note. It does not change current MR definitions,
-  selection, or execution.
+- SAM 2 remains an optional future refinement for proposals whose boundaries
+  need extra review.
 
 References
 ----------

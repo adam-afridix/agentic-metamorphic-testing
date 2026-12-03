@@ -11,6 +11,7 @@ import os
 import sys
 from contextlib import ExitStack, nullcontext
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from tempfile import TemporaryDirectory
 from typing import TextIO
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -108,6 +109,16 @@ def artifacts_are_current(record: dict | None, digest: str | None, *path_fields:
                     for field in path_fields))
 
 
+def detector_pair_digest(image: TestImage, edit: dict, edit_digest: str, follow_up_digest: str) -> str:
+    evidence = {"edit_input_sha256": edit_digest, "follow_up_sha256": follow_up_digest,
+                "source_instances": image.instances}
+    if "label_path" in edit:
+        evidence.update(label_sha256=hashlib.sha256(saved_artifact_path(edit["label_path"]).read_bytes()).hexdigest(),
+                        annotations=edit.get("annotations"), review_status=edit.get("review_status"),
+                        review_reasons=edit.get("review_reasons"))
+    return pool_digest(evidence)
+
+
 def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dict, *,
                          check: str, iteration: int, limit: int | None, overwrite: bool,
                          verdicts: dict[str, str]) -> int:
@@ -185,9 +196,14 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                         messages = {"context": context, "prompts": [DIFFERENCE_PROMPT, COHERENCE_PROMPT]}
                     else:
                         messages = scenario_messages(mr, mask_bounds)
-                digest = pool_digest({"edit_input_sha256": edit_digest,
-                                      "follow_up_sha256": hashlib.sha256(follow_up.read_bytes()).hexdigest(),
-                                      "messages": messages, "settings": configuration})
+                follow_up_digest = hashlib.sha256(follow_up.read_bytes()).hexdigest()
+                evidence = {"edit_input_sha256": edit_digest, "follow_up_sha256": follow_up_digest,
+                            "messages": messages, "settings": configuration}
+                if check in {"scenario_alignment", "manipulation_verification"}:
+                    pair_digest = detector_pair_digest(image, edit, edit_digest, follow_up_digest)
+                    evidence["detector_pair_sha256"] = pair_digest
+                    record["detector_pair_sha256"] = pair_digest
+                digest = pool_digest(evidence)
                 if previous.get(image.image_id, {}).get("input_sha256") == digest:
                     counts["cached"] += 1
                     verdicts[image.image_id] = previous[image.image_id]["status"]
@@ -273,6 +289,10 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
 def write_validation_summary(selection_path: Path, iteration: int, results: dict[str, dict[str, str]]) -> None:
     selections = read_completed(selection_path, {"selected", "no_selection"})
     code_edits = read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"})
+    scenarios = read_completed(selection_path.with_suffix(".scenario-alignment.jsonl"),
+                               {"pass", "fail", "needs_review", "error"})
+    manipulations = read_completed(selection_path.with_suffix(".manipulation-verification.jsonl"),
+                                    {"pass", "fail", "needs_review", "error"})
     path = selection_path.with_suffix(".validation-summary.jsonl")
     image_ids = set().union(*(verdicts.keys() for verdicts in results.values()))
     counts = dict.fromkeys(("pass", "fail", "needs_review"), 0)
@@ -304,12 +324,188 @@ def write_validation_summary(selection_path: Path, iteration: int, results: dict
                 status = "pass"
             else:
                 status = "needs_review"
+            scenario = scenarios.get(image_id, {})
+            pair_digest = scenario.get("detector_pair_sha256")
+            manipulation = manipulations.get(image_id, {})
+            manipulation_matches = (mr["type"] == "code_image" or
+                                    (manipulation.get("status") == "pass"
+                                     and manipulation.get("mr_id") == mr["mr_id"]
+                                     and manipulation.get("iteration") == iteration
+                                     and manipulation.get("detector_pair_sha256") == pair_digest))
+            if (status == "pass" and scenario.get("status") == "pass" and scenario.get("mr_id") == mr["mr_id"]
+                    and scenario.get("iteration") == iteration and pair_digest and manipulation_matches):
+                annotations["detector_pair_sha256"] = pair_digest
             counts[status] += 1
             write_record(output, {"image_id": image_id, "mr_id": mr["mr_id"], "iteration": iteration,
                                   "status": status, "required_checks": paper_checks,
                                   "clip_validation": results["clip_validation"].get(image_id, "pending"),
                                   **annotations})
     print({"validation_summary": counts, "output": str(path)})
+
+
+def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *,
+                     iteration: int, limit: int | None) -> int:
+    from amt.mr_generation.detector_test import LocalDetector, compare_pair
+
+    summary_path = selection_path.with_suffix(".validation-summary.jsonl")
+    if not summary_path.is_file():
+        raise FileNotFoundError(f"Run --validate-all before detector testing: {summary_path}")
+    gates = read_completed(summary_path, {"pass", "fail", "needs_review"})
+    eligible = {key for key, gate in gates.items() if gate["status"] == "pass" and gate.get("iteration") == iteration}
+    selections = read_completed(selection_path, {"selected", "no_selection"})
+    edits = {
+        "code_image": read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"}),
+        "flux_masked_edit": read_completed(selection_path.with_suffix(".flux.jsonl"), {"edited"}),
+        "instruct_edit": read_completed(selection_path.with_suffix(".instruct.jsonl"), {"edited"}),
+    }
+    reviews = read_completed(selection_path.with_suffix(".reviewed-follow-up.jsonl"), {"approved", "needs_review"})
+    path = selection_path.with_suffix(".detector-tests.jsonl")
+    config = settings["detector_test"]
+    if not 0 < config["match_iou"] <= 1:
+        raise ValueError("detector_test.match_iou must be in (0, 1]")
+    checkpoint = saved_artifact_path(config["checkpoint"])
+    detector = None
+    model_sha256 = None
+    counts = dict.fromkeys(("satisfied", "potential_violation", "inconclusive", "stale_validation", "error"), 0)
+    attempted = 0
+    with TemporaryDirectory(dir=path.parent) as temp:
+        staged = Path(temp) / path.name
+        with staged.open("w", encoding="utf-8") as output:
+            for image in iter_test_images(dataset_root) if eligible else ():
+                if limit is not None and attempted >= limit:
+                    break
+                if image.image_id not in eligible:
+                    continue
+                gate = gates[image.image_id]
+                mr = selections.get(image.image_id, {}).get("selected_mr") or {}
+                kind = mr.get("type")
+                edit = edits.get(kind, {}).get(image.image_id, {})
+                record = {"image_id": image.image_id, "mr_id": gate["mr_id"], "iteration": iteration,
+                          "mr_type": kind, "source_path": str(image.image_path)}
+                try:
+                    pair_digest = current_detector_pair(image, mr, edit, gate, settings)
+                    if pair_digest is None:
+                        record.update(status="stale_validation", reason="Run --validate-all for the current image pair")
+                    else:
+                        if detector is None:
+                            detector = LocalDetector(checkpoint, config)
+                            model_sha256 = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+                        attempted += 1
+                        follow_up = saved_artifact_path(edit["image_path"])
+                        before, after, names = detector.predict(image.image_path, follow_up)
+                        review = reviews.get(image.image_id, {})
+                        if (review.get("status") != "approved" or review.get("mr_id") != mr["mr_id"]
+                                or review.get("detector_pair_sha256") != pair_digest):
+                            review = None
+                        record.update(follow_up_path=str(follow_up), detector_pair_sha256=pair_digest,
+                                      checkpoint_sha256=model_sha256, detector_settings=config,
+                                      source_predictions=before, follow_up_predictions=after)
+                        record.update(compare_pair(before, after, names, image, mr, edit, review, config))
+                except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                    record.update(status="error", reason=str(exc))
+                counts[record["status"]] += 1
+                write_record(output, record)
+                if record["status"] == "error" and detector is None:
+                    break
+        staged.replace(path)
+    print({"detector_tests": counts, "quality_pass_cases": len(eligible), "output": str(path)})
+    return int(bool(counts["error"]))
+
+
+def current_detector_pair(image: TestImage, mr: dict, edit: dict, gate: dict, settings: dict) -> str | None:
+    expected = gate.get("detector_pair_sha256")
+    if not expected or mr.get("mr_id") != gate["mr_id"] or edit.get("mr_id") != mr["mr_id"]:
+        return None
+    kind = mr["type"]
+    fields = ("image_path",)
+    if kind == "flux_masked_edit":
+        mask = saved_artifact_path(edit["mask_path"])
+        if not mask.is_file():
+            return None
+        edit_digest = flux_input_digest(image, mr, mask, settings["flux"])
+    else:
+        edit_digest = image_edit_input_digest(image, mr, settings["code_image" if kind == "code_image" else "instruct"])
+        if kind == "code_image":
+            if edit.get("review_status") != "not_required":
+                return None
+            fields = ("image_path", "label_path")
+    if not artifacts_are_current(edit, edit_digest, *fields):
+        return None
+    follow_up_digest = hashlib.sha256(saved_artifact_path(edit["image_path"]).read_bytes()).hexdigest()
+    actual = detector_pair_digest(image, edit, edit_digest, follow_up_digest)
+    return actual if expected == actual else None
+
+
+def propose_saved_flux_boxes(dataset_root: Path, selection_path: Path, settings: dict, *,
+                             iteration: int, limit: int | None) -> int:
+    from amt.mr_generation.grounding_dino import GroundingDino, propose_flux_boxes
+
+    summary_path = selection_path.with_suffix(".validation-summary.jsonl")
+    if not summary_path.is_file():
+        raise FileNotFoundError(f"Run --validate-all before proposing FLUX boxes: {summary_path}")
+    gates = read_completed(summary_path, {"pass", "fail", "needs_review"})
+    selections = read_completed(selection_path, {"selected", "no_selection"})
+    edits = read_completed(selection_path.with_suffix(".flux.jsonl"), {"edited"})
+    eligible = {key for key, gate in gates.items()
+                if gate["status"] == "pass" and gate.get("iteration") == iteration
+                and (selections.get(key, {}).get("selected_mr") or {}).get("type") == "flux_masked_edit"}
+    config = settings["grounding_dino"]
+    for field in ("box_threshold", "text_threshold", "min_mask_coverage"):
+        if not 0 < config[field] <= 1:
+            raise ValueError(f"grounding_dino.{field} must be in (0, 1]")
+    if type(config["crop_padding_px"]) is not int or config["crop_padding_px"] < 0:
+        raise ValueError("grounding_dino.crop_padding_px must be a nonnegative integer")
+
+    path = selection_path.with_suffix(".flux-box-proposals.jsonl")
+    checkpoint = saved_artifact_path(config["checkpoint"])
+    predictor = None
+    checkpoint_sha256 = None
+    counts = dict.fromkeys(("needs_review", "stale_validation", "error"), 0)
+    attempted = 0
+    with TemporaryDirectory(dir=path.parent) as temp:
+        staged = Path(temp) / path.name
+        with staged.open("w", encoding="utf-8") as output:
+            for image in iter_test_images(dataset_root) if eligible else ():
+                if limit is not None and attempted >= limit:
+                    break
+                if image.image_id not in eligible:
+                    continue
+                mr = selections[image.image_id]["selected_mr"]
+                edit = edits.get(image.image_id, {})
+                gate = gates[image.image_id]
+                record = {"image_id": image.image_id, "mr_id": mr["mr_id"], "iteration": iteration}
+                try:
+                    pair_digest = current_detector_pair(image, mr, edit, gate, settings)
+                    if pair_digest is None:
+                        record.update(status="stale_validation", reason="Run --validate-all for the current image pair")
+                    else:
+                        if predictor is None:
+                            digest = hashlib.sha256()
+                            weights_path = checkpoint / "model.safetensors"
+                            if not weights_path.is_file():
+                                raise FileNotFoundError(f"Download Grounding DINO Base into {checkpoint}")
+                            with weights_path.open("rb") as weights:
+                                for block in iter(lambda: weights.read(1024 * 1024), b""):
+                                    digest.update(block)
+                            checkpoint_sha256 = digest.hexdigest()
+                            predictor = GroundingDino(checkpoint, config)
+                        attempted += 1
+                        follow_up = saved_artifact_path(edit["image_path"])
+                        mask = saved_artifact_path(edit["mask_path"])
+                        record.update(source_path=str(image.image_path), follow_up_path=str(follow_up), mask_path=str(mask),
+                                      detector_pair_sha256=pair_digest, checkpoint_sha256=checkpoint_sha256,
+                                      grounding_dino_settings=config)
+                        record.update(propose_flux_boxes(predictor, image, follow_up, mask, mr, config))
+                except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                    record.update(status="error", reason=str(exc))
+                counts[record["status"]] += 1
+                write_record(output, record)
+                if record["status"] == "error" and predictor is None:
+                    print(record["reason"], file=sys.stderr)
+                    break
+        staged.replace(path)
+    print({"flux_box_proposals": counts, "quality_pass_cases": len(eligible), "output": str(path)})
+    return int(bool(counts["error"]))
 
 
 def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selection_path: Path, settings: dict) -> int:
@@ -336,7 +532,14 @@ def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selectio
             write_validation_summary(selection_path, args.iteration, results)
         except OSError as exc:
             print(exc, file=sys.stderr)
-            outcome = 1
+            return 1
+    for requested, stage in ((args.propose_flux_boxes, propose_saved_flux_boxes), (args.test_detector, test_saved_pairs)):
+        if requested:
+            try:
+                outcome |= stage(dataset_root, selection_path, settings, iteration=args.iteration, limit=args.limit)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                print(exc, file=sys.stderr)
+                outcome = 1
     return outcome
 
 
@@ -386,6 +589,9 @@ def main() -> int:
     parser.add_argument("--verify-manipulation", action="store_true", help="verify requested visual changes in saved diffusion edits")
     parser.add_argument("--validate-logical", action="store_true", help="check whether the selected MR's expected outcome follows")
     parser.add_argument("--validate-all", action="store_true", help="run all validation checks and write a case summary")
+    parser.add_argument("--test-detector", action="store_true", help="test only image pairs that passed --validate-all")
+    parser.add_argument("--propose-flux-boxes", action="store_true",
+                        help="propose reviewable Grounding DINO boxes for validated FLUX edits")
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
     parser.add_argument("--limit", type=int, help="process at most this many new images")
     parser.add_argument("--output", type=Path, help="override the JSONL candidate output path")
@@ -406,8 +612,9 @@ def main() -> int:
     if args.validate_all:
         args.validate_scenario = args.validate_clip = args.verify_manipulation = args.validate_logical = True
     validate_edits = args.validate_scenario or args.validate_clip or args.verify_manipulation or args.validate_logical
-    if (args.select or validate_edits) and (args.iteration is None or args.iteration <= 0):
-        parser.error("MR selection and validation require a positive --iteration number")
+    postprocess = validate_edits or args.propose_flux_boxes or args.test_detector
+    if (args.select or postprocess) and (args.iteration is None or args.iteration <= 0):
+        parser.error("MR selection and post-edit checks require a positive --iteration number")
     if args.execute_code and not args.select:
         parser.error("--execute-code requires --select and a positive --iteration")
     if args.instruct and not args.select:
@@ -422,8 +629,8 @@ def main() -> int:
     dataset_root = PROJECT_ROOT / settings["dataset_root"]
     output_path = args.output or (PROJECT_ROOT / generation_settings["output_jsonl"])
     selection_path = (output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl")
-                      if args.select or validate_edits else None)
-    if validate_edits and not (args.execute_code or args.segment or args.instruct):
+                      if args.select or postprocess else None)
+    if postprocess and not (args.execute_code or args.segment or args.instruct):
         return run_saved_validations(args, dataset_root, selection_path, settings)
     code_path = None
     completed_code = {}
@@ -750,7 +957,10 @@ def main() -> int:
                        instruct_output=str(instruct_path))
     print(summary)
     validation_status = 0
-    if validate_edits:
+    if postprocess:
+        for editor in (flux_editor, instruct_editor):
+            if editor is not None:
+                editor.release()
         validation_status = run_saved_validations(args, dataset_root, selection_path, settings)
     return 1 if errors or validation_status else 0
 
