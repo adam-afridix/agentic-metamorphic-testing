@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Testing Workspace · Metamorph</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header><span class="brand">METAMORPH</span><span class="project">VisDrone · Detection test-dev</span></header>
+  <main>
+    <div class="heading"><h1>Testing Workspace</h1><span id="connection" role="status">Connecting</span></div>
+    <div class="workspace">
+      <aside class="panel">
+        <h2>Run setup</h2>
+        <form id="launch">
+          <label for="preset">Pipeline</label>
+          <select id="preset">
+            <option value="generate">Generate candidates</option>
+            <option value="select">Generate and select MR</option>
+            <option value="code">Code edit and scenario validation</option>
+            <option value="flux">OneFormer + FLUX and scenario validation</option>
+            <option value="instruct">InstructPix2Pix and scenario validation</option>
+          </select>
+          <label for="limit">Image limit</label>
+          <input id="limit" type="number" min="1" max="100" value="1" required>
+          <button id="start" type="submit">Start run</button>
+        </form>
+        <p id="job-status" role="status"></p>
+        <hr>
+        <h2>Run history</h2>
+        <label for="run">Artifact group</label>
+        <select id="run"></select>
+        <label for="case">Image</label>
+        <select id="case"></select>
+      </aside>
+      <section class="panel evidence">
+        <div class="section-heading"><h2>Visual evidence</h2><label class="mask-toggle" hidden><input id="mask" type="checkbox"> Show edit mask</label></div>
+        <div class="comparison">
+          <figure><figcaption>Original</figcaption><div class="image" id="original"></div></figure>
+          <figure><figcaption>Follow-up</figcaption><div class="image" id="follow-up"></div></figure>
+        </div>
+        <h2>Pipeline results</h2>
+        <ul id="stages"></ul>
+        <details><summary>Execution log</summary><pre id="log">Start a run to see its execution log.</pre></details>
+      </section>
+      <aside class="panel">
+        <h2>Selected relation</h2>
+        <div id="relation"></div>
+        <hr>
+        <h2>Scenario alignment</h2>
+        <div id="validation"></div>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

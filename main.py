@@ -7,9 +7,10 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import sys
 from contextlib import ExitStack, nullcontext
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TextIO
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -21,6 +22,36 @@ from amt.mr_generation.records import GenerationResult, SelectionDecision
 from amt.mr_generation.reference_documents import MRReferences, load_references
 from amt.mr_generation.selection import build_selection_messages, prepare_candidates, selection_record
 from amt.mr_generation.visdrone_test_loader import TestImage, iter_test_images
+
+
+ARTIFACT_PATH_FIELDS = {"source_path", "follow_up_path", "image_path", "label_path", "mask_path"}
+
+
+def saved_artifact_path(value: str) -> Path:
+    """Resolve repo-relative records and recognize old paths from another mount."""
+    path = Path(value)
+    windows_path = PureWindowsPath(value)
+    posix_path = PurePosixPath(value)
+    if not (windows_path.is_absolute() or posix_path.is_absolute()):
+        return PROJECT_ROOT.joinpath(*windows_path.parts)
+    parts = windows_path.parts if windows_path.is_absolute() else posix_path.parts
+    for index in range(len(parts) - 2, -1, -1):
+        if parts[index].casefold() == PROJECT_ROOT.name.casefold():
+            relative_parts = parts[index + 1:]
+            if ".." not in relative_parts:
+                relocated = PROJECT_ROOT.joinpath(*relative_parts)
+                if relocated.exists() or not (path.is_absolute() and path.exists()):
+                    return relocated
+                break
+    return path
+
+
+def portable_artifact_path(value: str) -> str:
+    path = saved_artifact_path(value)
+    try:
+        return path.resolve().relative_to(PROJECT_ROOT).as_posix()
+    except ValueError:
+        return value
 
 
 def read_completed(path: Path, statuses: set[str]) -> dict[str, dict]:
@@ -39,6 +70,8 @@ def read_completed(path: Path, statuses: set[str]) -> dict[str, dict]:
 
 
 def write_record(output: TextIO, record: dict) -> None:
+    record = {key: portable_artifact_path(value) if key in ARTIFACT_PATH_FIELDS and isinstance(value, str) else value
+              for key, value in record.items()}
     output.write(json.dumps(record, ensure_ascii=False) + "\n")
     output.flush()
 
@@ -49,14 +82,12 @@ def pool_digest(record: dict) -> str:
 
 
 def mask_input_digest(image: TestImage, mr: dict, settings: dict) -> str:
-    source = image.image_path.stat()
-    return pool_digest({"source": str(image.image_path), "size": source.st_size, "mtime_ns": source.st_mtime_ns,
-                        "instances": image.instances, "mr": mr, "settings": settings})
+    return image_edit_input_digest(image, mr, settings)
 
 
 def mask_is_current(image: TestImage, mr: dict, settings: dict, record: dict | None) -> bool:
     return (record is not None and isinstance(record.get("mask_path"), str)
-            and Path(record["mask_path"]).is_file()
+            and saved_artifact_path(record["mask_path"]).is_file()
             and record.get("input_sha256") == mask_input_digest(image, mr, settings))
 
 
@@ -73,7 +104,8 @@ def image_edit_input_digest(image: TestImage, mr: dict, settings: dict) -> str:
 
 def artifacts_are_current(record: dict | None, digest: str | None, *path_fields: str) -> bool:
     return (digest is not None and record is not None and record.get("input_sha256") == digest
-            and all(isinstance(record.get(field), str) and Path(record[field]).is_file() for field in path_fields))
+            and all(isinstance(record.get(field), str) and saved_artifact_path(record[field]).is_file()
+                    for field in path_fields))
 
 
 def validate_saved_scenarios(dataset_root: Path, selection_path: Path, settings: dict, *,
@@ -118,7 +150,7 @@ def validate_saved_scenarios(dataset_root: Path, selection_path: Path, settings:
             try:
                 mask_bounds = None
                 if mr_type == "flux_masked_edit":
-                    mask = Path(edit["mask_path"])
+                    mask = saved_artifact_path(edit["mask_path"])
                     if not mask.is_file():
                         counts["missing_or_stale_edit"] += 1
                         continue
@@ -132,7 +164,7 @@ def validate_saved_scenarios(dataset_root: Path, selection_path: Path, settings:
                     continue
                 if mr_type == "flux_masked_edit":
                     mask_bounds = mask_bounds_normalized(mask, (image.width, image.height))
-                follow_up = Path(edit["image_path"])
+                follow_up = saved_artifact_path(edit["image_path"])
                 messages = scenario_messages(mr, mask_bounds)
                 digest = pool_digest({"edit_input_sha256": edit_digest,
                                       "follow_up_sha256": hashlib.sha256(follow_up.read_bytes()).hexdigest(),
@@ -212,6 +244,7 @@ def main() -> int:
     import yaml
     config = yaml.safe_load((PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))
     settings = config["mr_generation"]
+    settings["ollama_host"] = os.environ.get("REPOFYP_OLLAMA_HOST", settings["ollama_host"])
     strategy = args.strategy or ("single" if args.model or args.mode == "text" else settings["strategy"])
     ensemble = strategy == "ensemble"
     if ensemble and (args.mode != "vision" or args.model):
@@ -388,7 +421,8 @@ def main() -> int:
             flux_pending = flux_editor is not None and mask_current
             if flux_pending:
                 try:
-                    flux_digest = flux_input_digest(image, previous_mr, Path(previous_mask["mask_path"]), flux_settings)
+                    flux_digest = flux_input_digest(
+                        image, previous_mr, saved_artifact_path(previous_mask["mask_path"]), flux_settings)
                 except OSError:
                     pass  # Report unreadable inputs through the normal per-image error path below.
                 flux_pending = not artifacts_are_current(completed_edits.get(image.image_id), flux_digest, "image_path")
@@ -532,7 +566,7 @@ def main() -> int:
                 "settings": flux_settings,
             }
             try:
-                mask_path = Path(segmentation_record["mask_path"])
+                mask_path = saved_artifact_path(segmentation_record["mask_path"])
                 flux_digest = flux_digest or flux_input_digest(image, mr, mask_path, flux_settings)
                 if artifacts_are_current(completed_edits.get(image.image_id), flux_digest, "image_path"):
                     continue

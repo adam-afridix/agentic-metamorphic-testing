@@ -81,3 +81,5 @@ class PredefinedCatalog:
         if missing:
             raise ValueError(f"MR retrieval returned unknown catalog IDs: {', '.join(missing)}")
         return {mr_id: self.entries[mr_id] for mr_id in selected}
+
+

@@ -19,7 +19,62 @@ Version 1 trains the bandit on a **simulated** reward. Results from it show lear
 | Saim Ali Abbasi | `generation/`, `clustering/`: Qwen client, prompts, validator, MR clustering |
 | Hanzlah Hassan | `rag/`, `bandit/`, `selection/`: RAG, LinUCB, parameter policy, reward provider, Qwen selector |
 
-## Setup (Windows)
+## Run from the portable project drive
+
+The complete local workflow uses x86-64 Ubuntu under WSL2 with an NVIDIA GPU.
+Each Windows PC needs its own WSL2 distribution and compatible NVIDIA driver.
+Set Ubuntu as the default WSL distribution. The launcher uses the folder where
+it is saved, so the Windows drive letter can change when you move the drive.
+
+From PowerShell in the project folder, run this once to populate `.runtime`
+with Python, its dependencies, and Ollama:
+
+```powershell
+.\run-portable.ps1 setup
+.\run-portable.ps1 python -m unittest discover -s tests
+```
+
+Use `.\run-portable.ps1 ollama pull MODEL` and `.\run-portable.ps1 hf download ...`
+in place of the plain commands below when preparing the models. Ollama weights
+stay under `models/ollama`. The standalone image checkpoints use their existing
+paths under `models/`. Hugging Face sign-in for gated downloads is stored in
+the current WSL user's home. Already downloaded checkpoints can be used without
+signing in on another PC.
+
+```powershell
+.\run-portable.ps1 run --select --execute-code --segment --flux --instruct --validate-scenario --iteration 1 --limit 1
+```
+
+The launcher starts an Ollama server on loopback port 11445 while the command
+runs. Keep the entire project folder together, including `.runtime`, `models`,
+the dataset, and `outputs`. On another compatible PC with WSL2, run the launcher
+from the moved folder. New JSONL artifact paths for files inside the project
+are relative to the project root. Earlier OneFormer masks may be regenerated
+once because mask cache keys now use image contents.
+
+## Testing Workspace UI
+
+Run the local workspace from the repository root:
+
+```bash
+python3 scripts/serve_ui.py
+```
+
+Open http://localhost:8765. The UI reads existing JSONL artifacts under
+`outputs/mr_generation` and works as an artifact viewer on Python 3.10+
+without installing model dependencies. For a native run, start Ollama and
+launch the UI with the same Python environment you use for `main.py`.
+For the portable WSL2 runtime, use `python3 scripts/serve_ui.py --portable`
+inside the project folder in WSL after completing portable setup.
+
+Use **Run setup** to start a supported pipeline. Each UI run writes its
+artifacts and log to a new folder under `outputs/mr_generation/workspace`.
+**Run history** opens existing and newly produced results, including the
+original and follow-up images when present, selected MR, stage records,
+and scenario alignment. Detector outputs require detector execution and
+are outside the current CLI workflow.
+
+## Setup (native Windows)
 
 ```powershell
 python -m venv .venv
