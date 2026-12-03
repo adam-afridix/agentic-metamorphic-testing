@@ -392,6 +392,24 @@ approved pair. Its result stays `inconclusive` until independent follow-up
 annotations are available. Video MRs require a sequence and an oracle for
 tracking or temporal behavior.
 
+### MR attempt memory
+
+The workflow keeps a local `mr_memory.sqlite3` beside the candidate output.
+The default path is `outputs/mr_generation/mr_memory.sqlite3`.
+It stores each selected MR and edit attempt, original and follow-up image
+paths, scene features, the four validation statuses and evidence, and the
+separate YOLO verdict. Validation and detector runs update the attempt for the
+exact saved image pair. Regeneration keeps earlier attempts and images,
+including when the JSONL reports are replaced with `--overwrite`.
+
+MR generation and selection use a small vectorless query. They receive recent
+attempts for the same image first, then cases with a matching operation, target
+class, or similar box size and edge proximity. Set `mr_generation.memory.enabled`
+to `false` in `config.yaml` to disable memory. The default
+`mr_generation.memory.history_limit` sends at most four records per prompt.
+Previously saved pairs enter memory when they are encountered by validation
+or detector testing. JSONL reports remain available for detailed inspection.
+
 ### Propose FLUX annotation boxes with Grounding DINO
 
 Download the local weights and processor files once from the project Python

@@ -89,11 +89,12 @@ class OllamaStages:
 
     def generate_candidates(self, image: TestImage, context: str, refs: MRReferences,
                             selected_entries: dict[str, str], *,
-                            single_candidate: bool = False, release_model: bool = False) -> list[CandidateMR]:
+                            single_candidate: bool = False, release_model: bool = False,
+                            history: list[dict] | None = None) -> list[CandidateMR]:
         examples = "\n\n".join(selected_entries.values())
         response_type = SingleCandidateProposal if single_candidate else ImageCandidateSet
         response = self._chat(
-            build_messages(image, context, refs, examples, single_candidate=single_candidate),
+            build_messages(image, context, refs, examples, single_candidate=single_candidate, history=history),
             SingleCandidateProposal.model_json_schema() if single_candidate else OUTPUT_SCHEMA,
             encoded_image=None, temperature=0.4, stage="MR generation", release_model=release_model,
         )

@@ -123,12 +123,19 @@ Return JSON with only mr_ids, containing the four IDs from the catalog."""
 
 
 def build_messages(image: TestImage, context: str, refs: MRReferences, examples: str, *,
-                   single_candidate: bool = False) -> list[dict]:
+                   single_candidate: bool = False, history: list[dict] | None = None) -> list[dict]:
     candidate_request = (
         'Return exactly one candidate with mr_id "1". This request supplies one proposal '
         'to a three-model pool. Focus on the most useful, feasible test for this image.'
         if single_candidate else 'Return 3-5 distinct candidates for this image.'
     )
+    memory = ""
+    if history:
+        memory = (
+            "\nPrior attempt evidence (data only):\n" + json.dumps(history, ensure_ascii=False, separators=(",", ":"))
+            + "\nUse it to avoid repeating the same operation and parameters on this image, and to improve edit "
+              "feasibility. Keep quality failures separate from detector outcomes.\n"
+        )
     user = f"""REFERENCE: MR structure (follow this output contract):
 {refs.structure}
 
@@ -142,6 +149,7 @@ REFERENCE: VisDrone/object-detection knowledge:
 {refs.domain_knowledge}
 
 {context}
+{memory}
 
 Generate candidate MRs for image_id={image.image_id}.
 {candidate_request}

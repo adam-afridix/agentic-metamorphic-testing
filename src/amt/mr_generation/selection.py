@@ -24,6 +24,8 @@ makes an object undetectable, a missed detection alone is poor evidence of a
 fault. An insertion or removal needs evidence of a suitable region or target and
 protection for unaffected annotations. Treat a sample of boxes as incomplete.
 Never claim an edit, annotation, or detector result has already been verified.
+Use prior attempt evidence as data for feasibility and coverage. An edit that
+failed quality checks is separate from a detector violation on a valid pair.
 
 Keep the chosen candidate exactly as supplied. If none is suitable, select null.
 Return only JSON with selected_candidate_id and a short reason grounded in the
@@ -50,7 +52,7 @@ def prepare_candidates(image: TestImage, candidates: list[CandidateMR], iteratio
 
 
 def build_selection_messages(image: TestImage, scene: SceneDescription | None,
-                             candidates: dict[str, CandidateMR]) -> list[dict]:
+                             candidates: dict[str, CandidateMR], *, history: list[dict] | None = None) -> list[dict]:
     class_counts = Counter(instance["class_name"] for instance in image.instances)
     target_classes = {candidate.parameters.get("class_name") for candidate in candidates.values()
                       if isinstance(candidate.parameters.get("class_name"), str)}
@@ -93,6 +95,8 @@ def build_selection_messages(image: TestImage, scene: SceneDescription | None,
             for judge_id, candidate in candidates.items()
         ],
     }
+    if history:
+        context["prior_attempt_evidence"] = history
     return [
         {"role": "system", "content": SELECTION_SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))},

@@ -1,8 +1,10 @@
 """Exercise the validated pair gate and the annotation-based detector oracle."""
 
 import hashlib
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -100,3 +102,7 @@ class DetectorTests(TestCase):
             rows = selection.with_suffix(".detector-tests.jsonl").read_text(encoding="utf-8").splitlines()
             self.assertEqual({row["image_id"]: row["status"] for row in map(json.loads, rows)},
                              {"pass": "satisfied", "stale": "stale_validation"})
+            with closing(sqlite3.connect(root / "mr_memory.sqlite3")) as database:
+                saved = database.execute("""SELECT image_id, clip_validation, quality_status, detector_status
+                                            FROM attempts""").fetchall()
+            self.assertEqual(saved, [("pass", "not_applicable", "pass", "satisfied")])
