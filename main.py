@@ -108,26 +108,33 @@ def artifacts_are_current(record: dict | None, digest: str | None, *path_fields:
                     for field in path_fields))
 
 
-def validate_saved_scenarios(dataset_root: Path, selection_path: Path, settings: dict, *,
-                             iteration: int, limit: int | None, overwrite: bool) -> int:
+def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dict, *,
+                         check: str, iteration: int, limit: int | None, overwrite: bool) -> int:
     from amt.mr_generation.scenario_alignment import encode_image, mask_bounds_normalized, scenario_messages
 
-    configuration = settings["scenario_alignment"]
-    edge = configuration["max_image_edge_px"]
-    if type(edge) is not int or edge <= 0:
-        raise ValueError("scenario_alignment.max_image_edge_px must be a positive integer")
-    validator = OllamaStages(host=settings["ollama_host"], timeout_s=settings["timeout_s"],
-                             model=configuration["model"], num_ctx=configuration["num_ctx"])
+    configuration = settings[check]
+    clip = None
+    if check == "clip_validation":
+        from amt.mr_generation.clip_validation import ClipVerifier
+
+        clip = ClipVerifier(configuration, PROJECT_ROOT)
+    else:
+        edge = configuration["max_image_edge_px"]
+        if type(edge) is not int or edge <= 0:
+            raise ValueError("scenario_alignment.max_image_edge_px must be a positive integer")
+        validator = OllamaStages(host=settings["ollama_host"], timeout_s=settings["timeout_s"],
+                                 model=configuration["model"], num_ctx=configuration["num_ctx"])
     if not selection_path.is_file():
         raise FileNotFoundError(f"No saved selection file at {selection_path}")
     selections = read_completed(selection_path, {"selected", "no_selection"})
     edits = {
-        "code_image": read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"}),
         "flux_masked_edit": read_completed(selection_path.with_suffix(".flux.jsonl"), {"edited"}),
     }
+    if clip is None:
+        edits["code_image"] = read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"})
     if "instruct" in settings:
         edits["instruct_edit"] = read_completed(selection_path.with_suffix(".instruct.jsonl"), {"edited"})
-    path = selection_path.with_suffix(".scenario-alignment.jsonl")
+    path = selection_path.with_suffix(f".{check.replace('_', '-')}.jsonl")
     previous = {} if overwrite else read_completed(path, {"pass", "fail", "needs_review"})
     counts = dict.fromkeys(("pass", "fail", "needs_review", "error", "cached", "missing_or_stale_edit"), 0)
     attempted = 0
@@ -146,9 +153,9 @@ def validate_saved_scenarios(dataset_root: Path, selection_path: Path, settings:
                 continue
             record = {"image_id": image.image_id, "mr_id": mr["mr_id"], "iteration": iteration,
                       "source_path": str(image.image_path), "follow_up_path": edit.get("image_path"),
-                      "model": validator.model, "settings": configuration}
+                      "model": configuration["model"], "settings": configuration}
             try:
-                mask_bounds = None
+                mask = None
                 if mr_type == "flux_masked_edit":
                     mask = saved_artifact_path(edit["mask_path"])
                     if not mask.is_file():
@@ -162,10 +169,11 @@ def validate_saved_scenarios(dataset_root: Path, selection_path: Path, settings:
                 if not artifacts_are_current(edit, edit_digest, *fields):
                     counts["missing_or_stale_edit"] += 1
                     continue
-                if mr_type == "flux_masked_edit":
-                    mask_bounds = mask_bounds_normalized(mask, (image.width, image.height))
                 follow_up = saved_artifact_path(edit["image_path"])
-                messages = scenario_messages(mr, mask_bounds)
+                messages = None
+                if clip is None:
+                    mask_bounds = mask_bounds_normalized(mask, (image.width, image.height)) if mask else None
+                    messages = scenario_messages(mr, mask_bounds)
                 digest = pool_digest({"edit_input_sha256": edit_digest,
                                       "follow_up_sha256": hashlib.sha256(follow_up.read_bytes()).hexdigest(),
                                       "messages": messages, "settings": configuration})
@@ -173,11 +181,14 @@ def validate_saved_scenarios(dataset_root: Path, selection_path: Path, settings:
                     counts["cached"] += 1
                     continue
                 record["input_sha256"] = digest
-                decision = validator.assess_scenario_alignment(
-                    messages, source_image=encode_image(image.image_path, edge),
-                    follow_up_image=encode_image(follow_up, edge),
-                )
-                record.update(status=decision.scenario_alignment, **decision.model_dump())
+                if clip is not None:
+                    record.update(clip.assess(image.image_path, follow_up, mr, mask))
+                else:
+                    decision = validator.assess_scenario_alignment(
+                        messages, source_image=encode_image(image.image_path, edge),
+                        follow_up_image=encode_image(follow_up, edge),
+                    )
+                    record.update(status=decision.scenario_alignment, **decision.model_dump())
             except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
                 record.update(status="error", error_type=type(exc).__name__, reason=str(exc))
                 # A service failure affects subsequent pairs too. Leave those pairs for a retry.
@@ -188,8 +199,22 @@ def validate_saved_scenarios(dataset_root: Path, selection_path: Path, settings:
             counts[record["status"]] += 1
             attempted += 1
             write_record(output, record)
-    print({"scenario_alignment": counts, "output": str(path)})
+    print({check: counts, "output": str(path)})
     return 1 if counts["error"] else 0
+
+
+def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selection_path: Path, settings: dict) -> int:
+    outcome = 0
+    for requested, check in ((args.validate_scenario, "scenario_alignment"), (args.validate_clip, "clip_validation")):
+        if requested:
+            try:
+                result = validate_saved_edits(dataset_root, selection_path, settings, check=check,
+                                              iteration=args.iteration, limit=args.limit, overwrite=args.overwrite)
+                outcome |= result
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                print(exc, file=sys.stderr)
+                outcome = 1
+    return outcome
 
 
 def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
@@ -234,6 +259,7 @@ def main() -> int:
     parser.add_argument("--flux", action="store_true", help="apply FLUX Fill to ready masks for selected edits")
     parser.add_argument("--instruct", action="store_true", help="apply InstructPix2Pix to selected whole-image edits")
     parser.add_argument("--validate-scenario", action="store_true", help="check scene alignment of saved follow-up edits")
+    parser.add_argument("--validate-clip", action="store_true", help="score saved diffusion edits against before and after text")
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
     parser.add_argument("--limit", type=int, help="process at most this many new images")
     parser.add_argument("--output", type=Path, help="override the JSONL candidate output path")
@@ -251,8 +277,9 @@ def main() -> int:
         parser.error("ensemble requires vision mode and uses the model list in config.yaml")
     if args.select and not ensemble:
         parser.error("--select requires the three-model ensemble")
-    if (args.select or args.validate_scenario) and (args.iteration is None or args.iteration <= 0):
-        parser.error("--select and --validate-scenario require a positive --iteration number")
+    validate_edits = args.validate_scenario or args.validate_clip
+    if (args.select or validate_edits) and (args.iteration is None or args.iteration <= 0):
+        parser.error("MR selection and validation require a positive --iteration number")
     if args.execute_code and not args.select:
         parser.error("--execute-code requires --select and a positive --iteration")
     if args.instruct and not args.select:
@@ -267,14 +294,9 @@ def main() -> int:
     dataset_root = PROJECT_ROOT / settings["dataset_root"]
     output_path = args.output or (PROJECT_ROOT / generation_settings["output_jsonl"])
     selection_path = (output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl")
-                      if args.select or args.validate_scenario else None)
-    if args.validate_scenario and not (args.execute_code or args.segment or args.instruct):
-        try:
-            return validate_saved_scenarios(dataset_root, selection_path, settings, iteration=args.iteration,
-                                            limit=args.limit, overwrite=args.overwrite)
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            print(exc, file=sys.stderr)
-            return 1
+                      if args.select or validate_edits else None)
+    if validate_edits and not (args.execute_code or args.segment or args.instruct):
+        return run_saved_validations(args, dataset_root, selection_path, settings)
     code_path = None
     completed_code = {}
     if args.execute_code:
@@ -600,13 +622,8 @@ def main() -> int:
                        instruct_output=str(instruct_path))
     print(summary)
     validation_status = 0
-    if args.validate_scenario:
-        try:
-            validation_status = validate_saved_scenarios(dataset_root, selection_path, settings, iteration=args.iteration,
-                                                         limit=args.limit, overwrite=args.overwrite)
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            print(exc, file=sys.stderr)
-            validation_status = 1
+    if validate_edits:
+        validation_status = run_saved_validations(args, dataset_root, selection_path, settings)
     return 1 if errors or validation_status else 0
 
 

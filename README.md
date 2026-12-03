@@ -306,6 +306,24 @@ a custom output path. You can also append `--validate-scenario` to an execution
 command to validate after saving edits. Each pass uses its own `--limit`.
 Existing decisions are reused for unchanged evidence and settings.
 
+### Score diffusion edits with CLIP
+
+Run this from the repository root after saving FLUX or InstructPix2Pix edits.
+
+```bash
+hf download openai/clip-vit-base-patch32 config.json preprocessor_config.json pytorch_model.bin merges.txt vocab.json tokenizer.json tokenizer_config.json special_tokens_map.json --local-dir models/clip-vit-base-patch32
+python main.py --validate-clip --iteration 1 --limit 5
+```
+
+New diffusion MRs describe their visible states in `parameters.clip_before`
+and `parameters.clip_after`. CLIP compares those descriptions against the
+source and follow-up. For FLUX both images use the same crop around the mask.
+The `.clip-validation.jsonl` file records the cosine similarity matrix,
+embedding size, and the changes in the after score and after-versus-before
+margin. Cases without descriptions require review. Set both thresholds under
+`mr_generation.clip_validation` after calibrating them on reviewed examples.
+With the default null thresholds, every scored case remains in review.
+
 ## MR selection (Hanzlah)
 
 Needs `sentence-transformers` and `faiss-cpu` (in `requirements.txt`; they download `all-MiniLM-L6-v2`, about 90 MB, on first use). The bandit and the simulated-reward demo need no LLM; only `--modes hybrid` needs Ollama.

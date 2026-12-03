@@ -86,6 +86,8 @@ parameters:
   count: 1
   placement: "select_clear_region"
   prompt: "Add one car in the masked region, matching the image perspective and lighting."
+  clip_before: "an empty patch of road in an aerial image"
+  clip_after: "a car on a patch of road in an aerial image"
 expected:
   class_change: "add"
   annotation_rule: "verify_and_add_generated_instance"
@@ -107,6 +109,8 @@ gherkin: |
 parameters:
   operation: "change_weather"
   instruction: "Make the scene rainy while preserving visible objects and their positions."
+  clip_before: "an aerial view of a dry road"
+  clip_after: "an aerial view of a wet road in rainy weather"
 expected:
   class_change: "preserve"
   annotation_rule: "retain_only_after_output_label_check"

@@ -54,8 +54,13 @@ image dimensions. For a FLUX insertion, give the new class and placement policy.
 For FLUX remove, replace, and local_attribute_change, copy one existing label's
 exact image_id:index into parameters.target_ref. For replacement, class_name is
 the new class and target_ref identifies the original object. Write the FLUX
-prompt as a visual instruction for the masked region. For each candidate, include
-a meaningful Gherkin statement and expected.class_change plus
+prompt as a visual instruction for the masked region. For FLUX and instruct_edit
+candidates, include parameters.clip_before and parameters.clip_after with short,
+parallel descriptions of the visible source and intended follow-up states, such
+as "an aerial view of a dry road" and "an aerial view of a rain-wet road." For a
+masked edit, describe the region being edited. For removal, describe the expected
+visible background after removal. Use descriptions a camera could distinguish.
+For each candidate, include a meaningful Gherkin statement and expected.class_change plus
 expected.annotation_rule. Do not claim transformed output labels are validated.
 
 Return MRs for testing this detector/data context, not a prose explanation. Use
