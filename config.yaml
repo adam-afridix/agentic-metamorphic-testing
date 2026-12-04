@@ -2,6 +2,7 @@ mr_generation:
   dataset_root: "visdrone-dataset (kushagrapanfya)/versions/1/VisDrone2019-DET-test-dev"
   output_jsonl: "outputs/mr_generation/test-dev/text-candidates.jsonl"
   strategy: ensemble
+  generation_max_attempts: 5
   memory:
     enabled: true
     history_limit: 4

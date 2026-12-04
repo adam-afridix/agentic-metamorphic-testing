@@ -802,7 +802,8 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                   "num_ctx": settings["num_ctx"], "show_model_output": args.show_model_output}
     try:
         analysis = OllamaStages(model=vision_model if include_image else text_model, **connection)
-        generators = [OllamaStages(model=tag, **connection) for tag in generator_tags]
+        generators = [OllamaStages(model=tag, generation_max_attempts=settings.get("generation_max_attempts", 5),
+                                   **connection) for tag in generator_tags]
         selector = None
         if args.select:
             selection_settings = settings["selector"]

@@ -31,7 +31,7 @@ StructuredDecision = TypeVar("StructuredDecision", bound=BaseModel)
 
 class OllamaStages:
     def __init__(self, *, host: str, model: str, timeout_s: int, num_ctx: int,
-                 show_model_output: bool = False):
+                 show_model_output: bool = False, generation_max_attempts: int = 5):
         endpoint = urlsplit(host)
         if endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("Configure a loopback Ollama address for local inference")
@@ -43,6 +43,9 @@ class OllamaStages:
         self.timeout_s = timeout_s
         self.num_ctx = num_ctx
         self.show_model_output = show_model_output
+        if type(generation_max_attempts) is not int or generation_max_attempts < 1:
+            raise ValueError("generation_max_attempts must be a positive integer")
+        self.generation_max_attempts = generation_max_attempts
 
     def check_models_available(self, models: list[str]) -> None:
         """Check the local model registry before starting a dataset run."""
@@ -99,10 +102,11 @@ class OllamaStages:
         examples = "\n\n".join(selected_entries.values())
         messages = build_messages(image, context, refs, examples, single_candidate=single_candidate, history=history)
         schema = CandidateMR.model_json_schema() if single_candidate else OUTPUT_SCHEMA
-        for attempt in range(2):
+        base_messages = messages
+        for attempt in range(1, self.generation_max_attempts + 1):
             response = self._chat(
                 messages, schema, temperature=0.4, release_model=release_model,
-                stage=f"MR generation for {image.image_id} (attempt {attempt + 1})",
+                stage=f"MR generation for {image.image_id} (attempt {attempt}/{self.generation_max_attempts})",
             )
             try:
                 proposal = json.loads(response)
@@ -118,9 +122,9 @@ class OllamaStages:
                     validate_candidate(candidate, image_width=image.width, image_height=image.height)
                 return candidates
             except ValueError as exc:
-                if attempt == 1:
-                    raise ValueError(f"Invalid MR candidates from {self.model}: {exc}") from exc
-                messages = [*messages, {"role": "user", "content": (
+                if attempt == self.generation_max_attempts:
+                    raise ValueError(f"Invalid MR candidates from {self.model} after {attempt} attempts: {exc}") from exc
+                messages = [*base_messages, {"role": "user", "content": (
                     f"The proposal failed validation: {exc}\n"
                     "Generate a corrected proposal. Return only the structured JSON object."
                 )}]
