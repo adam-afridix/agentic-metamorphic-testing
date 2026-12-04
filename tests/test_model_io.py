@@ -30,7 +30,8 @@ class ModelIOTests(TestCase):
                                "test_considerations": ["Keep the car visible"], "uncertainties": []})
 
         responses = [
-            scene("first"), retrieval, json.dumps(proposal), json.dumps(proposal), json.dumps(proposal),
+            scene("first"), retrieval, "malformed proposal", "```json\n" + json.dumps(proposal) + "\n```",
+            json.dumps(proposal), json.dumps(proposal),
             scene("second"), retrieval, RuntimeError("test model unavailable"),
             json.dumps(proposal), json.dumps(proposal),
         ]
@@ -50,8 +51,18 @@ class ModelIOTests(TestCase):
             self.assertEqual({folder.name for folder in run.iterdir() if folder.is_dir()},
                              {"image-first", "image-second"})
             first, second = run / "image-first", run / "image-second"
-            self.assertEqual(len(list(first.glob("*.json"))), 5)
-            self.assertEqual(len(list(second.glob("*.json"))), 5)
+            first_records = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(first.glob("*.json"))]
+            second_records = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(second.glob("*.json"))]
+            self.assertEqual(sum(record["kind"] == "model" for record in first_records), 6)
+            self.assertEqual(sum(record["kind"] == "model" for record in second_records), 5)
+            self.assertEqual(first_records[0]["stage"], "VisDrone input")
+            first_events = [record for record in first_records if record["kind"] == "pipeline"]
+            parsing = [record["output"] for record in first_events if record["stage"] == "MR proposal parsing"]
+            self.assertEqual([item["status"] for item in parsing], ["rejected", "accepted", "accepted", "accepted"])
+            fenced, = [record for record in first_records if record.get("response_text", "").startswith("```")]
+            self.assertEqual(fenced["output"], proposal)
+            self.assertEqual(first_events[-1]["output"]["status"], "accepted")
+            self.assertEqual(second_records[-1]["output"]["status"], "error")
             call_path = next(first.glob("*scene-description.json"))
             call = json.loads(call_path.read_text(encoding="utf-8"))
             self.assertEqual(call["output"]["scene_summary"], "Street <script>alert(1)</script>")
@@ -71,9 +82,11 @@ class ModelIOTests(TestCase):
             report_path = run / "index.html"
             report = report_path.read_text(encoding="utf-8")
             self.assertIn(str(report_path), terminal.getvalue())
-            self.assertEqual(report.count('<details class="call"'), 10)
-            self.assertIn("first (5)", report)
-            self.assertIn("second (5)", report)
+            self.assertEqual(report.count('<details class="call"'), len(first_records) + len(second_records))
+            self.assertIn(f"first ({len(first_records)})", report)
+            self.assertIn(f"second ({len(second_records)})", report)
+            self.assertIn("Exact response text", report)
+            self.assertIn("MR proposal parsing", report)
             self.assertIn(f'href="image-first/{call_path.name}"', report)
             self.assertIn(f'src="image-first/{messages[-1]["images"][0]}"', report)
             self.assertIn("Prompt messages", report)

@@ -18,7 +18,7 @@ from sqlite3 import Error as SQLiteError
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from amt.mr_generation.model_io import trace_image, trace_models
+from amt.mr_generation.model_io import trace_image, trace_models, trace_result
 from amt.mr_generation.ollama_generation import OllamaStages
 from amt.mr_generation.attempt_memory import AttemptMemory, scene_features
 from amt.mr_generation.prompt_builder import image_context
@@ -73,11 +73,15 @@ def read_completed(path: Path, statuses: set[str]) -> dict[str, dict]:
     return completed
 
 
-def write_record(output: TextIO, record: dict) -> None:
+def write_record(output: TextIO, record: dict, *, trace_stage: str | None = None) -> None:
     record = {key: portable_artifact_path(value) if key in ARTIFACT_PATH_FIELDS and isinstance(value, str) else value
               for key, value in record.items()}
     output.write(json.dumps(record, ensure_ascii=False) + "\n")
     output.flush()
+    if trace_stage:
+        artifacts = {field: saved_artifact_path(record[field]) for field in ("image_path", "label_path", "mask_path")
+                     if record.get(field) and record.get("status") in {"edited", "executed", "ready"}}
+        trace_result(trace_stage, record, artifacts=artifacts)
 
 
 def pool_digest(record: dict) -> str:
@@ -197,9 +201,16 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
             mr = selection.get("selected_mr") or {}
             mr_type = mr.get("type")
             if mr_type not in edits:
+                if mr:
+                    trace_result(check.replace("_", " ") + " result",
+                                 {"image_id": image.image_id, "mr_id": mr["mr_id"], "status": "not_applicable",
+                                  "mr_type": mr_type})
                 continue
             edit = edits[mr_type].get(image.image_id)
             if edit is None or edit.get("mr_id") != mr["mr_id"]:
+                trace_result(check.replace("_", " ") + " result",
+                             {"image_id": image.image_id, "mr_id": mr["mr_id"], "status": "skipped",
+                              "reason": "Missing saved edit for the selected MR"})
                 counts["missing_or_stale_edit"] += 1
                 continue
             record = {"image_id": image.image_id, "mr_id": mr["mr_id"], "iteration": iteration,
@@ -242,6 +253,8 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                     record["detector_pair_sha256"] = pair_digest
                 digest = pool_digest(evidence)
                 if previous.get(image.image_id, {}).get("input_sha256") == digest:
+                    trace_result(check.replace("_", " ") + " result",
+                                 {**previous[image.image_id], "trace_source": "cache"})
                     counts["cached"] += 1
                     verdicts[image.image_id] = previous[image.image_id]["status"]
                     if attempt_id is not None:
@@ -271,13 +284,13 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                 # A service failure affects subsequent pairs too. Leave those pairs for a retry.
                 if isinstance(exc, RuntimeError):
                     counts["error"] += 1
-                    write_record(output, record)
+                    write_record(output, record, trace_stage=check.replace("_", " ") + " result")
                     if attempt_id is not None:
                         memory.validation(attempt_id, check, record)
                     break
             counts[record["status"]] += 1
             attempted += 1
-            write_record(output, record)
+            write_record(output, record, trace_stage=check.replace("_", " ") + " result")
             if attempt_id is not None:
                 memory.validation(attempt_id, check, record)
             if record["status"] != "error":
@@ -314,6 +327,7 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
             digest = pool_digest({"mr": mr, "settings": configuration, "prompts": [SAMPLE_PROMPT, JUDGE_PROMPT]})
             cached = previous.get(image_id, {})
             if cached.get("input_sha256") == digest:
+                trace_result("Logical alignment result", {**cached, "trace_source": "cache"})
                 counts["cached"] += 1
                 verdicts[image_id] = cached["status"]
                 if memory is not None:
@@ -332,12 +346,12 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
                 record.update(status="error", reason=str(exc), error_type=type(exc).__name__)
                 if isinstance(exc, RuntimeError):
                     counts["error"] += 1
-                    write_record(output, record)
+                    write_record(output, record, trace_stage="Logical alignment result")
                     if memory is not None:
                         memory.logical(image_id, iteration, mr, selection.get("source_path"), record)
                     break
             counts[record["status"]] += 1
-            write_record(output, record)
+            write_record(output, record, trace_stage="Logical alignment result")
             if memory is not None:
                 memory.logical(image_id, iteration, mr, selection.get("source_path"), record)
     print({"logical_alignment": counts, "output": str(path)})
@@ -397,7 +411,7 @@ def write_validation_summary(selection_path: Path, iteration: int, results: dict
             write_record(output, {"image_id": image_id, "mr_id": mr["mr_id"], "iteration": iteration,
                                   "status": status, "required_checks": paper_checks,
                                   "clip_validation": results["clip_validation"].get(image_id, "pending"),
-                                  **annotations})
+                                  **annotations}, trace_stage="Combined validation verdict")
     print({"validation_summary": counts, "output": str(path)})
 
 
@@ -410,6 +424,11 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
         raise FileNotFoundError(f"Run --validate-all before detector testing: {summary_path}")
     gates = read_completed(summary_path, {"pass", "fail", "needs_review"})
     eligible = {key for key, gate in gates.items() if gate["status"] == "pass" and gate.get("iteration") == iteration}
+    for image_id, gate in gates.items():
+        if image_id not in eligible and gate.get("iteration") == iteration:
+            trace_result("YOLO comparison result", {"image_id": image_id, "mr_id": gate["mr_id"],
+                         "status": "skipped", "reason": "Combined validation did not pass",
+                         "validation_status": gate["status"]})
     selections = read_completed(selection_path, {"selected", "no_selection"})
     edits = {
         "code_image": read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"}),
@@ -466,7 +485,7 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
                 except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
                     record.update(status="error", reason=str(exc))
                 counts[record["status"]] += 1
-                write_record(output, record)
+                write_record(output, record, trace_stage="YOLO comparison result")
                 if attempt_id is not None:
                     memory.detector(attempt_id, record, gate)
                 if record["status"] == "error" and detector is None:
@@ -564,7 +583,7 @@ def propose_saved_flux_boxes(dataset_root: Path, selection_path: Path, settings:
                 except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
                     record.update(status="error", reason=str(exc))
                 counts[record["status"]] += 1
-                write_record(output, record)
+                write_record(output, record, trace_stage="FLUX box proposals")
                 if record["status"] == "error" and predictor is None:
                     print(record["reason"], file=sys.stderr)
                     break
@@ -889,6 +908,8 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
             if cached is not None and (selector is None or (
                 selection_is_current and not code_pending and not instruct_pending and not mask_pending and not flux_pending
             )):
+                trace_result("Generation and editing reuse", {"image_id": image.image_id, "status": "skipped",
+                             "trace_source": "cache", "reason": "Saved candidate pool and requested artifacts are current"})
                 skipped += 1
                 continue
             if args.limit is not None and attempted >= args.limit:
@@ -909,24 +930,30 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
             if args.show_model_output:
                 print(f"\n=== {image.image_id} ===", flush=True)
 
+            trace_result("VisDrone input", {"image_id": image.image_id, "status": "loaded",
+                         "source_path": str(image.image_path), "width": image.width, "height": image.height,
+                         "annotations": image.instances})
             generation_record = cached
+            if generation_record is not None:
+                trace_result("Candidate generation result", {**generation_record, "trace_source": "cache"})
             if generation_record is None:
                 try:
                     result = generate_pool(image, refs, analysis, generators, include_image=include_image,
                                            ensemble=ensemble, history=memory.history(image) if memory else None)
                 except (RuntimeError, SQLiteError, ValueError, OSError, KeyError, TypeError) as exc:
                     write_record(output, {"status": "error", "image_id": image.image_id,
-                                          "error_type": type(exc).__name__, "error": str(exc)})
+                                          "error_type": type(exc).__name__, "error": str(exc)}, trace_stage="Candidate generation result")
                     errors += 1
                     continue
                 generation_record = {"status": "accepted", **result.model_dump(exclude_none=True)}
-                write_record(output, generation_record)
+                write_record(output, generation_record, trace_stage="Candidate generation result")
                 accepted += 1
 
             if selector is None or selection_output is None:
                 continue
             if selection_is_current:
                 record = previous_selection
+                trace_result("Selected MR record", {**record, "trace_source": "cache"})
             else:
                 try:
                     if cached is not None:
@@ -949,7 +976,7 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                     errors += 1
                 record["candidate_pool_sha256"] = pool_digest(generation_record)
                 record["source_path"] = str(image.image_path)
-                write_record(selection_output, record)
+                write_record(selection_output, record, trace_stage="Selected MR record")
 
             mr = record.get("selected_mr") or {}
             if memory is not None and mr:
@@ -975,7 +1002,7 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                 except (RuntimeError, OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
                     code_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
                     errors += 1
-                write_record(code_output, code_record)
+                write_record(code_output, code_record, trace_stage="Code transform result")
                 finish_memory_edit(memory, image, code_record)
                 continue
             if instruct_editor is not None and mr.get("type") == "instruct_edit":
@@ -1004,7 +1031,7 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                     errors += 1
                 if instruct_record["status"] == "error":
                     instruct_editor.release()
-                write_record(instruct_output, instruct_record)
+                write_record(instruct_output, instruct_record, trace_stage="InstructPix2Pix edit result")
                 finish_memory_edit(memory, image, instruct_record)
                 continue
             if segmenter is None or mr.get("type") != "flux_masked_edit":
@@ -1026,7 +1053,7 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                 except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
                     segmentation_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
                     errors += 1
-                write_record(segmentation_output, segmentation_record)
+                write_record(segmentation_output, segmentation_record, trace_stage="OneFormer edit mask result")
                 if memory is not None and segmentation_record["status"] != "ready":
                     attempt_id = memory.start_edit(image.image_id, args.iteration, mr,
                                                    portable_artifact_path(str(image.image_path)), scene_features(image, mr))
@@ -1060,7 +1087,7 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                 errors += 1
             if edit_record["status"] == "error":
                 flux_editor.release()
-            write_record(flux_output, edit_record)
+            write_record(flux_output, edit_record, trace_stage="FLUX edit result")
             finish_memory_edit(memory, image, edit_record)
 
     summary = {"attempted": attempted, "accepted": accepted, "errors": errors,

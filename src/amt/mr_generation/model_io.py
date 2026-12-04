@@ -46,6 +46,7 @@ class ModelTrace:
         self.image_id = "unassigned"
         self.source_path = None
         self.call_count = 0
+        self.model_call_count = 0
         self.cards: dict[str, list[str]] = {}
 
     @property
@@ -63,11 +64,18 @@ class ModelTrace:
         )
         inputs = {key: value for key, value in call.inputs.items() if key != "messages"}
         status = ' <span class="error">Error</span>' if failure else ""
+        raw = record.get("response_text")
+        raw_panel = f'<details><summary>Exact response text</summary>{render_value(raw)}</details>' if raw is not None else ""
+        if record["kind"] == "pipeline" and isinstance(call.output, dict):
+            outcome = call.output.get("status")
+            status = f' <span class="model">{escape(outcome)}</span>' if outcome else status
+            if call.output.get("trace_source") == "cache":
+                status += ' <span class="model">Cached</span>'
         json_url = self.artifact_url(call.path)
         self.cards.setdefault(record["image_id"], []).append(f"""
 <details class="call"{' open' if failure else ''}>
   <summary><strong>{call.path.name.split('-', 1)[0]} · {escape(record['stage'])}</strong>{status}
-    <span class="model">{escape(record['model'])}</span></summary>
+    <span class="model">{escape(record['model'])} ({escape(record['kind'])})</span></summary>
   <div class="body">
     <a href="{json_url}">Full JSON record</a>
     <div class="pair">
@@ -76,7 +84,7 @@ class ModelTrace:
         {render_value(inputs)}
       </section>
       <section><h3>Output</h3>{error}{self.render_files(call.output_files)}
-        {render_value(call.output) if call.output is not None or not failure else ''}
+        {render_value(call.output) if call.output is not None or not failure else ''}{raw_panel}
       </section>
     </div>
   </div>
@@ -135,9 +143,9 @@ class ModelTrace:
 </head>
 <body>
   <h1>Model inputs and outputs</h1>
-  <p>Calls appear as they finish. Refresh this page during the run to see new calls.</p>
+  <p>Model calls and pipeline results appear as they finish. Refresh during the run to see new entries.</p>
   <nav aria-label="Images">{"".join(nav)}</nav>
-  {"".join(sections) or "<p>No model calls recorded yet. Cached and skipped stages do not make new calls.</p>"}
+  {"".join(sections) or "<p>No steps recorded yet.</p>"}
 </body>
 </html>
 """, encoding="utf-8")
@@ -161,7 +169,7 @@ def trace_models(output_path: Path):
         yield
     finally:
         _active_trace.reset(token)
-        if trace.call_count == 0:
+        if trace.model_call_count == 0:
             print("No model calls were made. Use a fresh --output path to run without cached results.", flush=True)
 
 
@@ -173,18 +181,19 @@ def trace_image(image_id: str, source_path: Path | None = None) -> None:
 
 
 @contextmanager
-def model_call(stage: str, model: str, **inputs):
+def model_call(stage: str, model: str, *, kind: str = "model", **inputs):
     trace = _active_trace.get()
     if trace is None:
         yield None
         return
     trace.call_count += 1
+    trace.model_call_count += kind == "model"
     folder = trace.directory / f"image-{quote(trace.image_id, safe='')}"
     folder.mkdir(exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "-", stage.lower()).strip("-")
     path = folder / f"{trace.call_count:03d}-{slug}.json"
     record = {"image_id": trace.image_id, "source_image": trace.source_path,
-              "stage": stage, "model": model, "inputs": inputs}
+              "kind": kind, "stage": stage, "model": model, "inputs": inputs}
     call = ModelCall(path, record)
     try:
         yield call
@@ -196,3 +205,22 @@ def model_call(stage: str, model: str, **inputs):
         path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         trace.add_call(call)
         print(f"[{trace.image_id}] {stage} · {model} -> {path}", flush=True)
+
+
+def trace_result(stage: str, result: dict, *, inputs: dict | None = None,
+                 artifacts: dict[str, Path] | None = None) -> None:
+    trace = _active_trace.get()
+    if trace is None:
+        return
+    previous = trace.image_id, trace.source_path
+    if result.get("image_id") and result["image_id"] != trace.image_id:
+        trace_image(result["image_id"])
+    try:
+        with model_call(stage, "Python", kind="pipeline", **(inputs or {})) as call:
+            call.output = dict(result)
+            for name, source in (artifacts or {}).items():
+                if source.is_file():
+                    path = call.artifact(f"{name}{source.suffix}", output=True)
+                    copyfile(source, path)
+    finally:
+        trace.image_id, trace.source_path = previous

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
-from .model_io import model_call
+from .model_io import model_call, trace_result
 from .prompt_builder import (
     OUTPUT_SCHEMA,
     SCENE_SCHEMA,
@@ -120,8 +120,12 @@ class OllamaStages:
                     candidates = result.candidates
                 for number, candidate in enumerate(candidates, start=1):
                     validate_generated_candidate(candidate, image, number)
+                trace_result("MR proposal parsing", {"status": "accepted", "attempt": attempt,
+                             "model": self.model, "candidates": [item.model_dump() for item in candidates]})
                 return candidates
             except ValueError as exc:
+                trace_result("MR proposal parsing", {"status": "rejected", "attempt": attempt,
+                             "model": self.model, "reason": str(exc)})
                 if attempt == self.generation_max_attempts:
                     raise ValueError(f"Invalid MR candidates from {self.model} after {attempt} attempts: {exc}") from exc
                 messages = [*base_messages, {"role": "user", "content": (
@@ -214,7 +218,13 @@ class OllamaStages:
                 prompt.write_text("\n\n".join(f"[{message['role']}]\n{message['content']}"
                                              for message in logged_messages) + "\n", encoding="utf-8")
                 call.inputs["prompt_file"] = prompt.name
-            content = self._request_chat(body, stage)
+            raw = self._request_chat(body, stage)
+            content = raw.strip()
+            fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", content, re.IGNORECASE | re.DOTALL)
+            if fenced:
+                content = fenced.group(1)
+            if call is not None:
+                call.record["response_text"] = raw
             if call is None and not self.show_model_output:
                 return content
             try:
@@ -241,6 +251,4 @@ class OllamaStages:
             raise RuntimeError(f"Ollama {stage} request failed for {self.model}: {exc}. {detail}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise RuntimeError(f"Ollama {stage} request failed for {self.model}: {exc}") from exc
-        content = payload.get("message", {}).get("content", "").strip()
-        fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", content, re.IGNORECASE | re.DOTALL)
-        return fenced.group(1) if fenced else content
+        return payload.get("message", {}).get("content", "")
