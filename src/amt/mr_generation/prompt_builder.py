@@ -51,10 +51,17 @@ angle is -10, -5, 5, or 10 degrees; brightness/contrast/saturation factor is
 0.7-1.3; Gaussian blur kernel is 3, 5, 7, or 9; Gaussian noise standard
 deviation is 1-15; JPEG quality is 30-95. Crop coordinates must fit the supplied
 image dimensions, and crop partial_box_policy must be "exclude" or "clip_and_keep".
-For a FLUX insertion, give the new class and placement policy.
+Use numeric values for numeric parameters. For resize, use target_width and target_height.
+For brightness, use factor. For Gaussian blur, use kernel_size. For rotation
+and translation, specify border_policy. For FLUX insert, provide class_name,
+a positive integer count, and placement "select_clear_region". Use class_change
+"add" for insert, "remove" for removal, "specified" for replacement, and
+"preserve" for local attributes and whole-image edits. class_id is optional and
+must match class_name if provided.
 For FLUX remove, replace, and local_attribute_change, copy one existing label's
 exact image_id:index into parameters.target_ref. For replacement, class_name is
-the new class and target_ref identifies the original object. Write the FLUX
+the new class, target_ref identifies the original object, and count is 1.
+For removal or local attribute change, class_name must match the target. Write the FLUX
 prompt as a visual instruction for the masked region. For FLUX and instruct_edit
 candidates, include parameters.clip_before and parameters.clip_after with short,
 parallel descriptions of the visible source and intended follow-up states, such
@@ -65,8 +72,8 @@ For each candidate, include a meaningful Gherkin statement and expected.class_ch
 expected.annotation_rule. Do not claim transformed output labels are validated.
 
 Return MRs for testing this detector/data context, not a prose explanation. Use
-only the four types in the schema; prefer image-level code transforms when they
-are appropriate. Avoid duplicate or semantically equivalent candidates."""
+only code_image, flux_masked_edit, and instruct_edit for still images. Use Given,
+When, and Then in order. Prefer image-level code transforms when appropriate. Avoid duplicate or semantically equivalent candidates."""
 
 
 def image_context(image: TestImage) -> str:

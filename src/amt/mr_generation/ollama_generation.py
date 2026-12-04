@@ -20,7 +20,7 @@ from .prompt_builder import (
 )
 from .records import (
     CandidateMR, ImageCandidateSet, ScenarioAlignmentDecision, SceneDescription, SelectionDecision,
-    SingleCandidateProposal, validate_candidate,
+    SingleCandidateProposal, validate_generated_candidate,
 )
 from .reference_documents import MRReferences
 from .visdrone_test_loader import TestImage
@@ -118,8 +118,8 @@ class OllamaStages:
                     if result.image_id != image.image_id:
                         raise ValueError(f"Returned image_id {result.image_id!r}, expected {image.image_id!r}")
                     candidates = result.candidates
-                for candidate in candidates:
-                    validate_candidate(candidate, image_width=image.width, image_height=image.height)
+                for number, candidate in enumerate(candidates, start=1):
+                    validate_generated_candidate(candidate, image, number)
                 return candidates
             except ValueError as exc:
                 if attempt == self.generation_max_attempts:

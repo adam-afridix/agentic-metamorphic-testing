@@ -1,12 +1,12 @@
 """Sample expected consequences and check a VisDrone MR's claimed Then clause."""
 
 import json
-import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .ollama_generation import OllamaStages
+from .records import gherkin_clauses
 
 
 SAMPLE_PROMPT = """You analyze the logic of a VisDrone object-detection test.
@@ -44,18 +44,6 @@ class SupportReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     samples: list[SupportCheck] = Field(min_length=1, max_length=10)
-
-
-def gherkin_clauses(text: str) -> dict[str, str] | None:
-    matches = list(re.finditer(r"(?im)^\s*(Given|When|Then)\b[ \t]*:?[ \t]*", text))
-    if len(matches) < 3:
-        matches = list(re.finditer(r"(?<!\S)(Given|When|Then)\b[ \t]*:?[ \t]*", text))
-    names = [match.group(1).lower() for match in matches]
-    if names != ["given", "when", "then"]:
-        return None
-    boundaries = [match.start() for match in matches[1:]] + [len(text)]
-    clauses = {name: text[match.end():boundary].strip() for name, match, boundary in zip(names, matches, boundaries)}
-    return clauses if all(clauses.values()) else None
 
 
 def validate_sampling_settings(settings: dict) -> None:

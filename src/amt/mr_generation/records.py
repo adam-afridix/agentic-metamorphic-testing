@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+from math import isfinite
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+from .visdrone_test_loader import CLASS_NAMES, TestImage
 
 
 class SceneDescription(BaseModel):
@@ -156,3 +161,101 @@ def validate_candidate(mr: CandidateMR, *, image_width: int | None = None,
         if not p.get("instruction"):
             raise ValueError("video_sequence candidate requires instruction")
 
+
+
+def gherkin_clauses(text: str) -> dict[str, str] | None:
+    matches = list(re.finditer(r"(?im)^\s*(Given|When|Then)\b[ \t]*:?[ \t]*", text))
+    if len(matches) < 3:
+        matches = list(re.finditer(r"(?i)(?<!\S)(Given|When|Then)\b[ \t]*:?[ \t]*", text))
+    names = [match.group(1).lower() for match in matches]
+    if names != ["given", "when", "then"]:
+        return None
+    boundaries = [match.start() for match in matches[1:]] + [len(text)]
+    clauses = {name: text[match.end():boundary].strip() for name, match, boundary in zip(names, matches, boundaries)}
+    return clauses if all(clauses.values()) else None
+
+
+def validate_generated_candidate(mr: CandidateMR, image: TestImage, number: int) -> None:
+    if mr.mr_id != str(number):
+        raise ValueError(f'mr_id must be "{number}" for candidate {number} in this response')
+    if mr.type == "video_sequence":
+        raise ValueError("type video_sequence is ineligible for still images")
+    if gherkin_clauses(mr.gherkin) is None:
+        raise ValueError("gherkin requires nonempty Given, When, and Then clauses in order")
+    if set(mr.expected) != {"class_change", "annotation_rule"} or not mr.expected["annotation_rule"].strip():
+        raise ValueError("expected must contain only class_change and a nonempty annotation_rule")
+    p = mr.parameters
+    operation = p.get("operation")
+    if not isinstance(operation, str) or not operation.strip():
+        raise ValueError(f"{mr.type} requires a supported parameters.operation")
+    if mr.type == "code_image":
+        string_keys = {"border_policy", "partial_box_policy"}
+        for key in CODE_OPS.get(operation, set()) & p.keys():
+            value = p[key]
+            if key in string_keys:
+                if not isinstance(value, str):
+                    raise ValueError(f"{operation} parameters.{key} must be a string")
+            elif type(value) not in (int, float) or (type(value) is float and not isfinite(value)):
+                raise ValueError(f"{operation} parameters.{key} must be a finite number")
+        validate_candidate(mr, image_width=image.width, image_height=image.height)
+        class_change = "preserve"
+    else:
+        class_change = validate_generated_edit(mr, image, operation)
+    if mr.expected["class_change"] != class_change:
+        raise ValueError(f'{mr.type}.{operation} requires expected.class_change "{class_change}"')
+
+
+def validate_generated_edit(mr: CandidateMR, image: TestImage, operation: str) -> str:
+    p = mr.parameters
+    label = f"{mr.type}.{operation}"
+    required = {"operation", "clip_before", "clip_after"}
+    optional = set()
+    if mr.type == "instruct_edit":
+        if operation not in {"change_weather", "change_lighting", "change_appearance"}:
+            raise ValueError(f"{label} is not supported")
+        required.add("instruction")
+        class_change = "preserve"
+    else:
+        class_changes = {"insert": "add", "remove": "remove", "replace": "specified",
+                         "local_attribute_change": "preserve"}
+        if operation not in class_changes:
+            raise ValueError(f"{label} is not supported")
+        class_change = class_changes[operation]
+        required.update(("prompt", "class_name"))
+        optional.add("class_id")
+        if operation in {"insert", "replace"}:
+            required.add("count")
+        required.add("placement" if operation == "insert" else "target_ref")
+    missing = required - p.keys()
+    extra = p.keys() - required - optional
+    if missing:
+        raise ValueError(f"{label} requires " + ", ".join(f"parameters.{key}" for key in sorted(missing)))
+    if extra:
+        raise ValueError(f"{label} has unsupported parameters: {', '.join(sorted(extra))}")
+    for key in sorted(required - {"count"}):
+        if not isinstance(p[key], str) or not p[key].strip():
+            raise ValueError(f"{label} parameters.{key} must be a nonempty string")
+    if p["clip_before"].strip().casefold() == p["clip_after"].strip().casefold():
+        raise ValueError(f"{label} requires distinct parameters.clip_before and parameters.clip_after")
+    if mr.type == "instruct_edit":
+        return class_change
+
+    class_name = p["class_name"]
+    if class_name not in CLASS_NAMES:
+        raise ValueError(f"{label} parameters.class_name must be a VisDrone class")
+    if "class_id" in p and (type(p["class_id"]) is not int or p["class_id"] != CLASS_NAMES.index(class_name)):
+        raise ValueError(f"{label} parameters.class_id must match parameters.class_name")
+    if "count" in p and (type(p["count"]) is not int or p["count"] < 1):
+        raise ValueError(f"{label} parameters.count must be a positive integer")
+    if operation == "insert":
+        if p["placement"] != "select_clear_region":
+            raise ValueError(f'{label} requires parameters.placement "select_clear_region"')
+    else:
+        target = next((item for item in image.instances if item["instance_ref"] == p["target_ref"]), None)
+        if target is None:
+            raise ValueError(f"{label} parameters.target_ref must match an existing annotation on image {image.image_id}")
+        if operation == "replace" and p["count"] != 1:
+            raise ValueError(f"{label} requires parameters.count 1 for a single target")
+        if operation != "replace" and class_name != target["class_name"]:
+            raise ValueError(f"{label} parameters.class_name must match the referenced annotation")
+    return class_change

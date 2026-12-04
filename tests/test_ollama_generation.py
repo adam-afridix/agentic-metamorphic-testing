@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import main
 from amt.mr_generation.ollama_generation import OllamaStages
+from amt.mr_generation.records import CandidateMR, validate_generated_candidate
 from amt.mr_generation.reference_documents import load_references
 from amt.mr_generation.visdrone_test_loader import TestImage
 
@@ -46,3 +47,32 @@ class OllamaGenerationTests(TestCase):
                 stage.generate_candidates(image, "No annotated objects.", refs, {}, single_candidate=True)
         self.assertEqual(chat.call_count, 5)
         self.assertIn("attempt 5/5", chat.call_args.kwargs["stage"])
+
+
+    def test_generated_fields_depend_on_type_and_operation(self):
+        image = TestImage("frame", Path("frame.jpg"), 100, 100,
+                          [{"instance_ref": "frame:0", "class_name": "car"}])
+        common = {"mr_id": "1", "gherkin": "Given a road, when edited, then check the relevant boxes."}
+        flux = {"prompt": "Edit only the masked object.", "class_name": "car",
+                "clip_before": "A car on the road", "clip_after": "An empty patch of road"}
+        cases = (
+            ("code_image", {"operation": "horizontal_flip"}, "preserve", None),
+            ("code_image", {"operation": "resize", "scale_x": 2, "scale_y": 2}, "preserve", "target_width"),
+            ("flux_masked_edit", {**flux, "operation": "remove"}, "remove", "parameters.target_ref"),
+            ("flux_masked_edit", {**flux, "operation": "remove", "target_ref": "wrong:0"}, "remove", "existing annotation"),
+            ("flux_masked_edit", {**flux, "operation": "insert", "count": 1}, "add", "parameters.placement"),
+            ("flux_masked_edit", {**flux, "operation": "replace", "target_ref": "frame:0", "count": 2}, "specified", "count 1"),
+            ("flux_masked_edit", {**flux, "operation": "replace", "target_ref": "frame:0", "count": 1,
+                                  "class_name": "bus"}, "specified", None),
+            ("instruct_edit", {"operation": "change_weather", "instruction": "Add rain"}, "preserve", "clip_after"),
+            ("video_sequence", {"operation": "change_scene_condition"}, "preserve", "ineligible"),
+        )
+        for kind, parameters, class_change, error in cases:
+            with self.subTest(kind=kind, parameters=parameters):
+                mr = CandidateMR.model_validate({**common, "type": kind, "parameters": parameters,
+                                                 "expected": {"class_change": class_change, "annotation_rule": "Check boxes."}})
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        validate_generated_candidate(mr, image, 1)
+                else:
+                    validate_generated_candidate(mr, image, 1)
