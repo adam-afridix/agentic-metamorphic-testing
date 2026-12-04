@@ -1,7 +1,8 @@
 """Check multiple-image requests, strict verdicts, and saved-case validation."""
 
 import base64
-from io import BytesIO
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import sys
@@ -19,6 +20,23 @@ from amt.mr_generation.visdrone_test_loader import TestImage
 
 
 class ScenarioAlignmentTests(TestCase):
+    def test_formats_fenced_json_response(self):
+        stage = OllamaStages(host="http://localhost:11434", model="qwen3-vl:8b-instruct",
+                             timeout_s=10, num_ctx=8192, show_model_output=True)
+        reply = '```json\n{"scenario_alignment":"pass","reason":"Same scene."}\n```'
+        output = StringIO()
+        with patch("urllib.request.urlopen") as request, redirect_stdout(output):
+            response = request.return_value.__enter__.return_value
+            response.read.return_value = json.dumps({"message": {"content": reply}}).encode()
+            verdict = stage.assess_scenario_alignment(
+                scenario_messages({"type": "code_image", "gherkin": "Preserve the scene.",
+                                   "parameters": {"operation": "grayscale"}}, None),
+                source_image="first", follow_up_image="second",
+            )
+        self.assertEqual(verdict.scenario_alignment, "pass")
+        self.assertIn("[scenario alignment] qwen3-vl:8b-instruct", output.getvalue())
+        self.assertIn('  "reason": "Same scene."', output.getvalue())
+
     def test_ollama_receives_ordered_images_and_schema(self):
         stage = OllamaStages(host="http://localhost:11434", model="qwen3-vl:8b-instruct",
                              timeout_s=10, num_ctx=8192)

@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageChops, ImageOps
 
 from .local_checkpoint import require_diffusers_snapshot
+from .model_io import model_call
 from .visdrone_test_loader import TestImage
 
 
@@ -136,7 +137,14 @@ class FluxEditor:
         context, crop_mask = image.crop(crop), mask.crop(crop)
         padded_image = Image.fromarray(np.pad(np.asarray(context), ((0, pad_y), (0, pad_x), (0, 0)), mode="edge"))
         padded_mask = ImageOps.expand(crop_mask, (0, 0, pad_x, pad_y), fill=0)
-        generated, metrics = self.inpaint(padded_image, padded_mask, prompt)
+        with model_call("FLUX Fill", self.settings.get("model", str(self.checkpoint)), prompt=prompt, settings=self.settings,
+                        crop_xyxy=crop) as call:
+            if call is not None:
+                call.inputs.update(image=call.image("input", padded_image),
+                                   mask=call.image("input-mask", padded_mask))
+            generated, metrics = self.inpaint(padded_image, padded_mask, prompt)
+            if call is not None:
+                call.output = {"image": call.image("output", generated, output=True), **metrics}
         if generated.size != padded_image.size:
             raise RuntimeError("FLUX returned an unexpected image size")
         edited_crop = Image.composite(generated.convert("RGB").crop((0, 0, width, height)), context, crop_mask)

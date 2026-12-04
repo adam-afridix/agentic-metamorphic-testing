@@ -50,7 +50,8 @@ operation fields shown in the MR structure, and stay within these bounds: rotate
 angle is -10, -5, 5, or 10 degrees; brightness/contrast/saturation factor is
 0.7-1.3; Gaussian blur kernel is 3, 5, 7, or 9; Gaussian noise standard
 deviation is 1-15; JPEG quality is 30-95. Crop coordinates must fit the supplied
-image dimensions. For a FLUX insertion, give the new class and placement policy.
+image dimensions, and crop partial_box_policy must be "exclude" or "clip_and_keep".
+For a FLUX insertion, give the new class and placement policy.
 For FLUX remove, replace, and local_attribute_change, copy one existing label's
 exact image_id:index into parameters.target_ref. For replacement, class_name is
 the new class and target_ref identifies the original object. Write the FLUX
@@ -125,8 +126,8 @@ Return JSON with only mr_ids, containing the four IDs from the catalog."""
 def build_messages(image: TestImage, context: str, refs: MRReferences, examples: str, *,
                    single_candidate: bool = False, history: list[dict] | None = None) -> list[dict]:
     candidate_request = (
-        'Return exactly one candidate with mr_id "1". This request supplies one proposal '
-        'to a three-model pool. Focus on the most useful, feasible test for this image.'
+        'Return exactly one MR object with mr_id "1", type, gherkin, parameters, and expected. '
+        'The MR object is the top-level JSON response. Focus on the most useful, feasible test for this image.'
         if single_candidate else 'Return 3-5 distinct candidates for this image.'
     )
     memory = ""

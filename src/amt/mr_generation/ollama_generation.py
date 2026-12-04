@@ -1,6 +1,8 @@
 """Individual Ollama stages for VisDrone MR generation."""
 
+import base64
 import json
+import re
 import urllib.error
 import urllib.request
 from typing import TypeVar
@@ -8,6 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
+from .model_io import model_call
 from .prompt_builder import (
     OUTPUT_SCHEMA,
     SCENE_SCHEMA,
@@ -27,7 +30,8 @@ StructuredDecision = TypeVar("StructuredDecision", bound=BaseModel)
 
 
 class OllamaStages:
-    def __init__(self, *, host: str, model: str, timeout_s: int, num_ctx: int):
+    def __init__(self, *, host: str, model: str, timeout_s: int, num_ctx: int,
+                 show_model_output: bool = False):
         endpoint = urlsplit(host)
         if endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("Configure a loopback Ollama address for local inference")
@@ -38,6 +42,7 @@ class OllamaStages:
         self.model = model
         self.timeout_s = timeout_s
         self.num_ctx = num_ctx
+        self.show_model_output = show_model_output
 
     def check_models_available(self, models: list[str]) -> None:
         """Check the local model registry before starting a dataset run."""
@@ -92,21 +97,33 @@ class OllamaStages:
                             single_candidate: bool = False, release_model: bool = False,
                             history: list[dict] | None = None) -> list[CandidateMR]:
         examples = "\n\n".join(selected_entries.values())
-        response_type = SingleCandidateProposal if single_candidate else ImageCandidateSet
-        response = self._chat(
-            build_messages(image, context, refs, examples, single_candidate=single_candidate, history=history),
-            SingleCandidateProposal.model_json_schema() if single_candidate else OUTPUT_SCHEMA,
-            encoded_image=None, temperature=0.4, stage="MR generation", release_model=release_model,
-        )
-        try:
-            result = response_type.model_validate_json(response)
-            if result.image_id != image.image_id:
-                raise ValueError(f"Returned image_id {result.image_id!r}, expected {image.image_id!r}")
-            for candidate in result.candidates:
-                validate_candidate(candidate, image_width=image.width, image_height=image.height)
-        except ValueError as exc:
-            raise ValueError(f"Invalid MR candidates from {self.model}: {exc}") from exc
-        return result.candidates
+        messages = build_messages(image, context, refs, examples, single_candidate=single_candidate, history=history)
+        schema = CandidateMR.model_json_schema() if single_candidate else OUTPUT_SCHEMA
+        for attempt in range(2):
+            response = self._chat(
+                messages, schema, temperature=0.4, release_model=release_model,
+                stage=f"MR generation for {image.image_id} (attempt {attempt + 1})",
+            )
+            try:
+                proposal = json.loads(response)
+                if single_candidate and isinstance(proposal, dict) and "candidates" not in proposal:
+                    candidates = [CandidateMR.model_validate(proposal)]
+                else:
+                    response_type = SingleCandidateProposal if single_candidate else ImageCandidateSet
+                    result = response_type.model_validate(proposal)
+                    if result.image_id != image.image_id:
+                        raise ValueError(f"Returned image_id {result.image_id!r}, expected {image.image_id!r}")
+                    candidates = result.candidates
+                for candidate in candidates:
+                    validate_candidate(candidate, image_width=image.width, image_height=image.height)
+                return candidates
+            except ValueError as exc:
+                if attempt == 1:
+                    raise ValueError(f"Invalid MR candidates from {self.model}: {exc}") from exc
+                messages = [*messages, {"role": "user", "content": (
+                    f"The proposal failed validation: {exc}\n"
+                    "Generate a corrected proposal. Return only the structured JSON object."
+                )}]
 
     def select_candidate(self, messages: list[dict], candidate_ids: list[str]) -> SelectionDecision:
         schema = SelectionDecision.model_json_schema()
@@ -173,6 +190,41 @@ class OllamaStages:
             body["think"] = think
         if seed is not None:
             body["options"]["seed"] = seed
+        with model_call(stage, self.model) as call:
+            if call is not None:
+                logged_messages = []
+                for message in messages:
+                    logged_message = dict(message)
+                    if "images" in message:
+                        files = []
+                        for index, encoded in enumerate(message["images"], start=1):
+                            data = base64.b64decode(encoded)
+                            extension = "png" if data.startswith(b"\x89PNG\r\n\x1a\n") else "jpg"
+                            path = call.artifact(f"input-{len(logged_messages) + 1}-{index}.{extension}")
+                            path.write_bytes(data)
+                            files.append(path.name)
+                        logged_message["images"] = files
+                    logged_messages.append(logged_message)
+                call.inputs.update(body, messages=logged_messages)
+                prompt = call.artifact("prompt.txt")
+                prompt.write_text("\n\n".join(f"[{message['role']}]\n{message['content']}"
+                                             for message in logged_messages) + "\n", encoding="utf-8")
+                call.inputs["prompt_file"] = prompt.name
+            content = self._request_chat(body, stage)
+            if call is None and not self.show_model_output:
+                return content
+            try:
+                output = json.loads(content)
+            except json.JSONDecodeError:
+                output = content
+            if call is not None:
+                call.output = output
+        if self.show_model_output:
+            formatted = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False, indent=2)
+            print(f"\n[{stage}] {self.model}\n{formatted or '(empty response)'}", flush=True)
+        return content
+
+    def _request_chat(self, body: dict, stage: str) -> str:
         request = urllib.request.Request(
             f"{self.host}/api/chat", data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json"}, method="POST",
@@ -180,6 +232,11 @@ class OllamaStages:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
                 payload = json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(4096).decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"Ollama {stage} request failed for {self.model}: {exc}. {detail}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise RuntimeError(f"Ollama {stage} request failed for {self.model}: {exc}") from exc
-        return payload.get("message", {}).get("content", "")
+        content = payload.get("message", {}).get("content", "").strip()
+        fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", content, re.IGNORECASE | re.DOTALL)
+        return fenced.group(1) if fenced else content

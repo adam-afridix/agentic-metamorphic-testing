@@ -1,7 +1,9 @@
 """Exercise FLUX geometry and pipeline resume without model weights or CUDA."""
 
+import io
 import json
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -14,6 +16,7 @@ from PIL import Image
 import main
 from amt.mr_generation.flux_edit import EditNeedsReview, FluxEditor
 from amt.mr_generation.local_checkpoint import require_diffusers_snapshot
+from amt.mr_generation.model_io import trace_image, trace_models
 from amt.mr_generation.segmentation import OneFormerMasks
 from amt.mr_generation.visdrone_test_loader import TestImage
 
@@ -57,13 +60,28 @@ class FluxEditTests(TestCase):
 
     def test_border_crop_preserves_unmasked_pixels(self):
         output = self.root / "edited.png"
-        with patch.object(self.editor, "inpaint", side_effect=self.fake_inpaint) as inference:
+        candidates = self.root / "candidates.jsonl"
+        with (redirect_stdout(io.StringIO()), trace_models(candidates),
+              patch.object(self.editor, "inpaint", side_effect=self.fake_inpaint) as inference):
+            trace_image(self.image.image_id, self.image.image_path)
             record = self.editor.edit(self.image, self.mask_path, "Add a blue car.", output)
         padded_image, padded_mask, prompt = inference.call_args.args
         self.assertEqual(prompt, "Add a blue car.")
         self.assertEqual(padded_image.size, (112, 80))
         self.assertEqual(padded_mask.size, padded_image.size)
         self.assertEqual(np.count_nonzero(np.asarray(padded_mask)), 99)
+        trace_path, = candidates.with_suffix(".model-io").glob("*/image-frame/*.json")
+        trace = json.loads(trace_path.read_text())
+        self.assertEqual(trace["inputs"]["prompt"], prompt)
+        with Image.open(trace_path.parent / trace["inputs"]["mask"]) as saved_mask:
+            np.testing.assert_array_equal(saved_mask, padded_mask)
+        with Image.open(trace_path.parent / trace["output"]["image"]) as generated:
+            self.assertEqual(generated.size, padded_image.size)
+            self.assertEqual(generated.getpixel((0, 0)), (10, 20, 30))
+        report = (trace_path.parents[1] / "index.html").read_text(encoding="utf-8")
+        inputs, model_output = report.split("<h3>Output</h3>", 1)
+        self.assertIn(f'src="image-frame/{trace["inputs"]["mask"]}"', inputs)
+        self.assertIn(f'src="image-frame/{trace["output"]["image"]}"', model_output)
         with Image.open(output) as edited:
             pixels = np.asarray(edited)
         np.testing.assert_array_equal(pixels[self.mask == 0], self.pixels[self.mask == 0])

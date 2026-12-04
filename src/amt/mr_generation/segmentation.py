@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .model_io import model_call
 from .visdrone_test_loader import TestImage
 
 
@@ -131,6 +132,26 @@ class OneFormerMasks:
                                    masks_queries_logits=outputs.masks_queries_logits.cpu())
 
     def predict(self, image: TestImage, mode: str):
+        with model_call("OneFormer segmentation", self.settings["model"], task=mode,
+                        image_size_wh=[image.width, image.height], settings=self.settings) as call:
+            if call is not None:
+                call.inputs["image"] = call.copy_image("input", image.image_path)
+            result = self._predict(image, mode)
+            if call is not None:
+                segmentation = result if mode == "semantic" else result["segmentation"]
+                call.output = {"label_map": None}
+                if segmentation is not None:
+                    labels = segmentation.numpy()
+                    path = call.artifact("output-label-map.npy", output=True)
+                    np.save(path, labels)
+                    call.output["label_map"] = path.name
+                if mode == "semantic":
+                    call.output["class_ids"] = self.label_ids
+                else:
+                    call.output["segments"] = result["segments_info"]
+            return result
+
+    def _predict(self, image: TestImage, mode: str):
         with Image.open(image.image_path) as source:
             inputs = self.processor(images=source.convert("RGB"), task_inputs=[mode], return_tensors="pt")
         use_cuda = self.device.type == "cuda"

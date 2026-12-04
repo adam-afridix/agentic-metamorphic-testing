@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageChops
 
 from .local_checkpoint import require_diffusers_snapshot
+from .model_io import model_call
 from .records import CandidateMR, validate_candidate
 from .visdrone_test_loader import TestImage
 
@@ -108,7 +109,13 @@ class InstructEditor:
         pad_x, pad_y = -width % 8, -height % 8
         padded = Image.fromarray(np.pad(np.asarray(image), ((0, pad_y), (0, pad_x), (0, 0)), mode="edge"))
         instruction = mr.parameters["instruction"]
-        generated, metrics = self.infer(padded, instruction)
+        with model_call("InstructPix2Pix", self.settings.get("model", str(self.checkpoint)), instruction=instruction,
+                        settings=self.settings) as call:
+            if call is not None:
+                call.inputs["image"] = call.image("input", padded)
+            generated, metrics = self.infer(padded, instruction)
+            if call is not None:
+                call.output = {"image": call.image("output", generated, output=True), **metrics}
         if generated.size != padded.size:
             raise RuntimeError("InstructPix2Pix returned an unexpected image size")
         edited = generated.convert("RGB").crop((0, 0, width, height))

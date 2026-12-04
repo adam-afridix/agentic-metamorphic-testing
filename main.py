@@ -18,6 +18,7 @@ from sqlite3 import Error as SQLiteError
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from amt.mr_generation.model_io import trace_image, trace_models
 from amt.mr_generation.ollama_generation import OllamaStages
 from amt.mr_generation.attempt_memory import AttemptMemory, scene_features
 from amt.mr_generation.prompt_builder import image_context
@@ -172,7 +173,8 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
         if type(edge) is not int or edge <= 0:
             raise ValueError(f"{check}.max_image_edge_px must be a positive integer")
         validator = OllamaStages(host=settings["ollama_host"], timeout_s=settings["timeout_s"],
-                                 model=configuration["model"], num_ctx=configuration["num_ctx"])
+                                 model=configuration["model"], num_ctx=configuration["num_ctx"],
+                                 show_model_output=settings.get("show_model_output", False))
     if not selection_path.is_file():
         raise FileNotFoundError(f"No saved selection file at {selection_path}")
     selections = read_completed(selection_path, {"selected", "no_selection"})
@@ -246,8 +248,13 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                         memory.validation(attempt_id, check, previous[image.image_id])
                     continue
                 record["input_sha256"] = digest
+                trace_image(image.image_id, image.image_path)
+                if settings.get("show_model_output"):
+                    print(f"\n=== {image.image_id} · {check.replace('_', ' ')} ===", flush=True)
                 if clip is not None:
                     record.update(clip.assess(image.image_path, follow_up, mr, mask))
+                    if settings.get("show_model_output"):
+                        print(json.dumps(record, ensure_ascii=False, indent=2), flush=True)
                 else:
                     source_encoded = encode_image(image.image_path, edge)
                     follow_up_encoded = encode_image(follow_up, edge)
@@ -288,7 +295,8 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
     configuration = settings["logical_alignment"]
     validate_sampling_settings(configuration)
     validator = OllamaStages(host=settings["ollama_host"], timeout_s=settings["timeout_s"],
-                             model=configuration["model"], num_ctx=configuration["num_ctx"])
+                             model=configuration["model"], num_ctx=configuration["num_ctx"],
+                             show_model_output=settings.get("show_model_output", False))
     if not selection_path.is_file():
         raise FileNotFoundError(f"No saved selection file at {selection_path}")
     selections = read_completed(selection_path, {"selected", "no_selection"})
@@ -314,6 +322,9 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
             record = {"image_id": image_id, "mr_id": mr["mr_id"], "iteration": iteration,
                       "input_sha256": digest, "model": validator.model, "settings": configuration}
             attempted += 1
+            trace_image(image_id)
+            if settings.get("show_model_output"):
+                print(f"\n=== {image_id} · logical alignment ===", flush=True)
             try:
                 record.update(assess_logical_alignment(validator, mr, configuration))
                 verdicts[image_id] = record["status"]
@@ -442,6 +453,7 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
                             model_sha256 = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
                         attempted += 1
                         follow_up = saved_artifact_path(edit["image_path"])
+                        trace_image(image.image_id, image.image_path)
                         before, after, names = detector.predict(image.image_path, follow_up)
                         review = reviews.get(image.image_id, {})
                         if (review.get("status") != "approved" or review.get("mr_id") != mr["mr_id"]
@@ -547,6 +559,7 @@ def propose_saved_flux_boxes(dataset_root: Path, selection_path: Path, settings:
                         record.update(source_path=str(image.image_path), follow_up_path=str(follow_up), mask_path=str(mask),
                                       detector_pair_sha256=pair_digest, checkpoint_sha256=checkpoint_sha256,
                                       grounding_dino_settings=config)
+                        trace_image(image.image_id, image.image_path)
                         record.update(propose_flux_boxes(predictor, image, follow_up, mask, mr, config))
                 except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
                     record.update(status="error", reason=str(exc))
@@ -612,16 +625,27 @@ def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
     selected_entries = analysis.retrieve_mrs(context, refs, encoded_image, release_model=ensemble)
     candidates = []
     candidate_models = {} if ensemble else None
+    generation_errors = []
     for generator in generators:
-        proposals = generator.generate_candidates(
-            image, context, refs, selected_entries, single_candidate=ensemble, release_model=ensemble, history=history,
-        )
+        try:
+            proposals = generator.generate_candidates(
+                image, context, refs, selected_entries, single_candidate=ensemble, release_model=ensemble,
+                history=history,
+            )
+        except (RuntimeError, ValueError) as exc:
+            if not analysis.show_model_output:
+                raise
+            print(f"[{image.image_id}] {exc}", flush=True)
+            generation_errors.append(str(exc))
+            continue
         for candidate in proposals:
             if candidate_models is not None:
                 candidate_id = str(len(candidates) + 1)
                 candidate = candidate.model_copy(update={"mr_id": candidate_id})
                 candidate_models[candidate_id] = generator.model
             candidates.append(candidate)
+    if generation_errors:
+        raise ValueError("\n".join(generation_errors))
     return GenerationResult(
         image_id=image.image_id, candidates=candidates, candidate_models=candidate_models,
         scene_description=scene, retrieved_mr_ids=list(selected_entries),
@@ -651,6 +675,8 @@ def main() -> int:
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
     parser.add_argument("--limit", type=int, help="process at most this many new images")
     parser.add_argument("--output", type=Path, help="override the JSONL candidate output path")
+    parser.add_argument("--show-model-io", "--show-model-output", dest="show_model_output", action="store_true",
+                        help="write a browser report and per-call model inputs and outputs beside the candidate file")
     parser.add_argument("--overwrite", action="store_true",
                         help="replace the candidate output and the requested outputs for this iteration")
     args = parser.parse_args()
@@ -659,6 +685,7 @@ def main() -> int:
     config = yaml.safe_load((PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))
     settings = config["mr_generation"]
     settings["ollama_host"] = os.environ.get("REPOFYP_OLLAMA_HOST", settings["ollama_host"])
+    settings["show_model_output"] = args.show_model_output
     strategy = args.strategy or ("single" if args.model or args.mode == "text" else settings["strategy"])
     ensemble = strategy == "ensemble"
     if ensemble and (args.mode != "vision" or args.model):
@@ -679,13 +706,19 @@ def main() -> int:
         parser.error("--segment requires --select and a positive --iteration")
     if args.flux and not args.segment:
         parser.error("--flux requires --select and --segment")
-    text_model = args.model or settings["model_modes"]["text"]["model"]
-    vision_model = settings["model_modes"]["vision"]["model"]
     generation_settings = settings["ensemble"] if ensemble else settings
     dataset_root = PROJECT_ROOT / settings["dataset_root"]
     output_path = args.output or (PROJECT_ROOT / generation_settings["output_jsonl"])
     selection_path = (output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl")
                       if args.select or postprocess else None)
+    with trace_models(output_path) if args.show_model_output else nullcontext():
+        return run_pipeline(args, settings, dataset_root, output_path, selection_path,
+                            ensemble=ensemble, postprocess=postprocess, parser=parser)
+
+
+def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, output_path: Path,
+                 selection_path: Path | None, *, ensemble: bool, postprocess: bool,
+                 parser: argparse.ArgumentParser) -> int:
     memory = None
     memory_config = settings.get("memory", {})
     if memory_config.get("enabled", False):
@@ -699,6 +732,8 @@ def main() -> int:
             return 1
     if postprocess and not (args.execute_code or args.segment or args.instruct):
         return run_saved_validations(args, dataset_root, selection_path, settings, memory)
+    text_model = args.model or settings["model_modes"]["text"]["model"]
+    vision_model = settings["model_modes"]["vision"]["model"]
     code_path = None
     completed_code = {}
     if args.execute_code:
@@ -758,13 +793,13 @@ def main() -> int:
             completed_instruct = read_completed(instruct_path, {"edited"})
     refs = load_references(PROJECT_ROOT)
     include_image = args.mode == "vision"
-    generator_tags = generation_settings["models"] if ensemble else [text_model]
+    generator_tags = settings["ensemble"]["models"] if ensemble else [text_model]
     if ensemble and (len(generator_tags) != 3 or len(set(generator_tags)) != 3):
         parser.error("configure exactly three distinct models for the ensemble")
     if vision_model in generator_tags:
         parser.error("configure text-only models for MR generation; the vision model handles image analysis")
     connection = {"host": settings["ollama_host"], "timeout_s": settings["timeout_s"],
-                  "num_ctx": settings["num_ctx"]}
+                  "num_ctx": settings["num_ctx"], "show_model_output": args.show_model_output}
     try:
         analysis = OllamaStages(model=vision_model if include_image else text_model, **connection)
         generators = [OllamaStages(model=tag, **connection) for tag in generator_tags]
@@ -869,6 +904,9 @@ def main() -> int:
                     return 1
                 models_checked = True
             attempted += 1
+            trace_image(image.image_id, image.image_path)
+            if args.show_model_output:
+                print(f"\n=== {image.image_id} ===", flush=True)
 
             generation_record = cached
             if generation_record is None:
@@ -960,7 +998,7 @@ def main() -> int:
                 except InstructNeedsReview as exc:
                     instruct_record.update(status="needs_review", reason=str(exc))
                     instruct_needs_review += 1
-                except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+                except (ImportError, RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
                     instruct_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
                     errors += 1
                 if instruct_record["status"] == "error":
@@ -1016,7 +1054,7 @@ def main() -> int:
             except EditNeedsReview as exc:
                 edit_record.update(status="needs_review", reason=str(exc))
                 flux_needs_review += 1
-            except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+            except (ImportError, RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
                 edit_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
                 errors += 1
             if edit_record["status"] == "error":

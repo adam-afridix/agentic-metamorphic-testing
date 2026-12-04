@@ -9,9 +9,9 @@ ultralytics>=8.3
 # torch is installed separately with CUDA support, see README
 
 # RAG (Hanzlah)
-# transformers 5 needs a newer torch than the CUDA 12.1 build in the README, so stay on 4.x
+# OneFormer DiNAT needs the spatial attention implementation in this release.
 sentence-transformers>=3.0,<4
-transformers>=4.41,<5
+transformers==4.51.3
 huggingface_hub<1.0
 faiss-cpu>=1.8
 

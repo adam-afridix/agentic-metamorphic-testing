@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from .model_io import model_call
 from .visdrone_test_loader import CLASS_NAMES
 
 
@@ -11,11 +12,24 @@ class LocalDetector:
             raise FileNotFoundError(f"Local detector checkpoint is missing: {checkpoint}")
         from ultralytics import YOLO
 
+        self.checkpoint = checkpoint
         self.model = YOLO(str(checkpoint), task="detect")
         self.options = {"device": settings["device"], "imgsz": settings["image_size"],
                         "conf": settings["confidence"], "iou": settings["nms_iou"], "verbose": False}
 
     def predict(self, source: Path, follow_up: Path) -> tuple[list, list, set]:
+        with model_call("YOLO object detection", str(self.checkpoint), source=str(source.resolve()),
+                        follow_up=str(follow_up.resolve()), settings=self.options) as call:
+            if call is not None:
+                call.inputs["source_image"] = call.copy_image("source", source)
+                call.inputs["follow_up_image"] = call.copy_image("follow-up", follow_up)
+            original, edited, names = self._predict(source, follow_up)
+            if call is not None:
+                call.output = {"source_predictions": original, "follow_up_predictions": edited,
+                               "supported_classes": sorted(names)}
+            return original, edited, names
+
+    def _predict(self, source: Path, follow_up: Path) -> tuple[list, list, set]:
         results = self.model.predict([str(source), str(follow_up)], **self.options)
         predictions = []
         for result in results:

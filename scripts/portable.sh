@@ -60,8 +60,8 @@ setup() {
     "$python_bin" scripts/download_portable_cuda.py
     "$python_bin" -m pip install --no-compile "$runtime_dir/downloads/cuda-wheels/"*.whl \
         --index-url https://download.pytorch.org/whl/cu126
-    "$python_bin" -m pip install -r requirements.txt 'transformers==4.57.6' \
-        'diffusers==0.36.0' 'accelerate>=1.4,<2' 'bitsandbytes>=0.48,<1' sentencepiece zstandard
+    "$python_bin" -m pip install -r requirements.txt \
+        'diffusers==0.36.0' 'accelerate>=1.4,<2' 'bitsandbytes>=0.48,<1' sentencepiece protobuf zstandard
     "$python_bin" -m pip install 'natten==0.17.5+torch260cu126' --no-deps -f https://whl.natten.org
     "$python_bin" -m pip check
 

@@ -5,6 +5,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
+from .model_io import model_call
+
 
 def similarity_matrix(image_embeds: np.ndarray, text_embeds: np.ndarray) -> np.ndarray:
     image_norms = np.linalg.norm(image_embeds, axis=1, keepdims=True)
@@ -53,13 +55,21 @@ class ClipVerifier:
         # Preserve the full frame or crop before CLIP's square preprocessing.
         padded = [ImageOps.pad(image, (side, side), method=Image.Resampling.BICUBIC, color=(123, 117, 104))
                   for image in images]
-        batch = self.processor(images=padded, text=descriptions, return_tensors="pt",
-                               padding=True, truncation=True).to(self.device)
-        with self.torch.inference_mode():
-            output = self.model(**batch)
-        image_embeds = output.image_embeds.float().cpu().numpy()
-        text_embeds = output.text_embeds.float().cpu().numpy()
-        return similarity_matrix(image_embeds, text_embeds), image_embeds.shape[1]
+        with model_call("CLIP similarity", self.settings.get("model", str(self.checkpoint)), descriptions=descriptions,
+                        image_order=["source", "follow_up"], device=str(self.device)) as call:
+            if call is not None:
+                call.inputs["images"] = [call.image("source", padded[0]), call.image("follow-up", padded[1])]
+            batch = self.processor(images=padded, text=descriptions, return_tensors="pt",
+                                   padding=True, truncation=True).to(self.device)
+            with self.torch.inference_mode():
+                output = self.model(**batch)
+            image_embeds = output.image_embeds.float().cpu().numpy()
+            text_embeds = output.text_embeds.float().cpu().numpy()
+            scores = similarity_matrix(image_embeds, text_embeds)
+            dimensions = image_embeds.shape[1]
+            if call is not None:
+                call.output = {"cosine_similarity": scores.tolist(), "embedding_dimensions": dimensions}
+        return scores, dimensions
 
     def assess(self, source_path: Path, follow_up_path: Path, mr: dict,
                mask_path: Path | None) -> dict:

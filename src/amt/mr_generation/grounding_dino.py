@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image
 
 from .detector_test import corners, overlap
+from .model_io import model_call
 from .visdrone_test_loader import CLASS_NAMES
 
 
@@ -68,7 +69,14 @@ def propose_flux_boxes(predictor: GroundingDino, image, follow_up: Path, mask_pa
         crop_box = (max(0, left - pad), max(0, top - pad),
                     min(image.width, right + pad), min(image.height, bottom + pad))
         crop = edited.crop(crop_box).convert("RGB")
-        detections = predictor.predict(crop, query)
+        with model_call("Grounding DINO", str(settings.get("checkpoint", "Grounding DINO")), query=query,
+                        settings=settings, crop_xyxy=crop_box) as call:
+            if call is not None:
+                call.inputs["image"] = call.image("input", crop)
+            detections = predictor.predict(crop, query)
+            if call is not None:
+                call.output = [{"box_xyxy_crop_pixels": box, "confidence": score, "phrase": phrase}
+                               for box, score, phrase in detections]
 
     proposals = []
     for box, score, phrase in detections:

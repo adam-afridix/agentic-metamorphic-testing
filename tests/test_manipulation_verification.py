@@ -29,14 +29,16 @@ class ManipulationVerificationTests(TestCase):
                                  timeout_s=10, num_ctx=8192)
         context = {"operation": "remove", "instruction": "Remove only the white car.",
                    "edit_region_xyxy_normalized": [0.1, 0.2, 0.3, 0.4]}
-        replies = [{"changes": [OBSERVED], "comparison_complete": True}, JUDGMENT]
+        replies = [{"changes": [{**OBSERVED, "box_xyxy_1000": [100, 200, 300, 400]}],
+                    "comparison_complete": True}, JUDGMENT]
+        observed_with_box = {"id": 1, **OBSERVED, "box_xyxy_normalized": [0.1, 0.2, 0.3, 0.4]}
         with patch("urllib.request.urlopen") as request:
             response = request.return_value.__enter__.return_value
             response.read.side_effect = [json.dumps({"message": {"content": json.dumps(reply)}}).encode()
                                          for reply in replies]
             result = verify_manipulation(validator, "source-data", "follow-up-data", context)
         self.assertEqual(result["status"], "pass")
-        self.assertEqual(result["changes"], [{"id": 1, **OBSERVED, "alignment": "intended"}])
+        self.assertEqual(result["changes"], [{**observed_with_box, "alignment": "intended"}])
         first, second = [json.loads(call.args[0].data) for call in request.call_args_list]
         self.assertNotIn(context["instruction"], json.dumps(first))
         self.assertNotIn("edit_region_xyxy_normalized", json.dumps(first))
@@ -44,7 +46,7 @@ class ManipulationVerificationTests(TestCase):
         self.assertEqual(second["messages"][-1]["images"], ["source-data", "follow-up-data"])
         evidence = json.loads(second["messages"][-1]["content"])
         self.assertEqual(evidence["requested_edit"], context)
-        self.assertEqual(evidence["detected_changes"], [{"id": 1, **OBSERVED}])
+        self.assertEqual(evidence["detected_changes"], [observed_with_box])
         self.assertEqual(second["keep_alive"], 0)
 
     def test_missing_effect_unintended_changes_and_uncertainty(self):

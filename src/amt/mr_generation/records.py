@@ -127,7 +127,7 @@ def validate_candidate(mr: CandidateMR, *, image_width: int | None = None,
             if any(int(p[key]) < 0 for key in ("x", "y")) or any(int(p[key]) <= 0 for key in ("width", "height")):
                 raise ValueError("crop coordinates must be nonnegative and dimensions positive")
             if p["partial_box_policy"] not in {"exclude", "clip_and_keep"}:
-                raise ValueError("unsupported crop partial_box_policy")
+                raise ValueError("crop partial_box_policy must be 'exclude' or 'clip_and_keep'")
             if image_width is not None and int(p["x"]) + int(p["width"]) > image_width:
                 raise ValueError("crop extends beyond the image width")
             if image_height is not None and int(p["y"]) + int(p["height"]) > image_height:

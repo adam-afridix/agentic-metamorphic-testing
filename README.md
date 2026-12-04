@@ -165,6 +165,30 @@ Requirements are listed in `requirements.txt`. Start Ollama before running.
 The pipeline checks the local model list before processing images and prints
 the `ollama pull` commands for any missing tags.
 
+For a three-image smoke test on the Ubuntu GPU host, use an unused output
+path and enable model input and output tracing:
+
+```bash
+python main.py --select --execute-code --segment --flux --instruct \
+  --validate-all --propose-flux-boxes --test-detector --iteration 1 --limit 3 \
+  --show-model-io --output outputs/mr_generation/smoke/candidates.jsonl
+```
+
+Use `--limit 2` for two images. Open the `index.html` path printed at startup
+under `outputs/mr_generation/smoke/candidates.model-io/run-*/` in a browser.
+Expand a call under its image ID to see the model name, inputs and outputs side
+by side, with image previews, prompt messages, settings, responses, and errors.
+Refresh the report during the run to see calls as they finish.
+
+Each call links to its full JSON record and any saved artifacts. OneFormer
+includes its segmentation label map, and YOLO includes predictions for the
+source and follow-up images. Filenames in the JSON are relative to that file.
+
+The selected MR determines which editor runs, and cached stages skip model
+calls. Use a fresh candidate output filename for each demonstration run.
+Diffusion pairs require approved follow-up labels before detector scoring can
+finish. The earlier `--show-model-output` flag still enables the same trace.
+
 ### Select one MR per image
 
 ```powershell
@@ -195,7 +219,7 @@ available at the configured loopback address for new generation and selection.
 
 ```bash
 python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu126
-python -m pip install -r requirements.txt transformers==4.57.6
+python -m pip install -r requirements.txt
 python -m pip install 'natten==0.17.5+torch260cu126' -f https://whl.natten.org
 hf download shi-labs/oneformer_coco_dinat_large config.json preprocessor_config.json pytorch_model.bin vocab.json merges.txt tokenizer_config.json special_tokens_map.json --local-dir models/oneformer_coco_dinat_large
 hf download shi-labs/oneformer_demo coco_panoptic.json --repo-type dataset --local-dir models/oneformer_coco_dinat_large
@@ -225,17 +249,16 @@ Hugging Face and run `hf auth login` in the environment that will download the
 files. The command below fetches about 34 GB of Diffusers files.
 
 ```bash
-python -m pip install "diffusers==0.36.0" "accelerate>=1.4,<2" "bitsandbytes>=0.48,<1" sentencepiece
+python -m pip install "diffusers==0.36.0" "accelerate>=1.4,<2" "bitsandbytes>=0.48,<1" sentencepiece protobuf
 hf download black-forest-labs/FLUX.1-Fill-dev --revision 7326a96224b2513681b5d97281c83af967926bb6 --include "LICENSE.md" "model_index.json" "scheduler/*" "text_encoder/*" "text_encoder_2/*" "tokenizer/*" "tokenizer_2/*" "transformer/*" "vae/*" --local-dir models/FLUX.1-Fill-dev
 python main.py --select --segment --flux --iteration 1 --limit 1
 ```
 
 `--flux` reuses saved selections and ready OneFormer masks. The runtime loads
-the files locally and uses the selected MR's prompt. It uses 8-bit weights for
-the transformer and T5 encoder by default, offloads the other pipeline
-components, and releases the pipeline when upstream models need the GPU.
-Change `mr_generation.flux.quantization_bits` to `4` for an NF4 run. The
-`.flux.jsonl` records the settings and the peak VRAM reserved by PyTorch during
+the files locally and uses the selected MR's prompt. The lab configuration uses
+4-bit NF4 weights for the transformer and T5 encoder and releases the pipeline
+when upstream models need the GPU. The `.flux.jsonl` records the settings and the
+peak VRAM reserved by PyTorch during
 loading and inference.
 
 Ready masks keep their original image coordinates. FLUX edits a crop around the
