@@ -67,12 +67,24 @@ launch the UI with the same Python environment you use for `main.py`.
 For the portable WSL2 runtime, use `python3 scripts/serve_ui.py --portable`
 inside the project folder in WSL after completing portable setup.
 
-Use **Run setup** to start a supported pipeline. Each UI run writes its
-artifacts and log to a new folder under `outputs/mr_generation/workspace`.
-**Run history** opens existing and newly produced results, including the
-original and follow-up images when present, selected MR, stage records,
-and scenario alignment. Detector outputs require detector execution and
-are outside the current CLI workflow.
+Use **New Run** to choose a pipeline preset and image limit, then check the
+configured dataset, Ollama models, and relevant checkpoints before launch.
+Use **Run History** to reopen saved runs, review their recorded outcomes,
+open model traces, or reuse a saved preset and image limit. Workspace runs
+save the configuration snapshot, run metadata, records, model traces, and
+execution log under `outputs/mr_generation/workspace`. The pipeline view
+highlights active stages using the model trace. **Case history** opens a saved
+image pair, selected MR, validation records, and the YOLO verdict where
+available. Use **Follow live** to return to the active image and **Model I/O**
+to open the run's HTML trace. With PyYAML installed, the center displays
+all models configured for the pipeline. Without PyYAML, it displays models
+observed in the selected case's trace.
+
+To view the workspace on another device on your Wi-Fi, add `--share-on`
+with the host's Wi-Fi IPv4 address and subnet prefix. For example, run
+`python scripts/serve_ui.py --port 8766 --share-on 192.168.1.25/24` on the
+host, then open `http://192.168.1.25:8766` on the other device. Devices on
+that subnet can view runs. Use the localhost URL on the host to start jobs.
 
 ## Setup (native Windows)
 

@@ -53,6 +53,11 @@ class ModelTrace:
     def report_path(self) -> Path:
         return self.directory / "index.html"
 
+    def progress(self, stage: str, model: str | None = None, *, running: bool = False) -> None:
+        progress = {"imageId": self.image_id, "source": self.source_path,
+                    "stage": stage, "model": model, "running": running}
+        (self.directory / "progress.json").write_text(json.dumps(progress), encoding="utf-8")
+
     def add_call(self, call: ModelCall) -> None:
         record = call.record
         failure = record.get("error")
@@ -180,6 +185,12 @@ def trace_image(image_id: str, source_path: Path | None = None) -> None:
         trace.source_path = str(source_path.resolve()) if source_path is not None else None
 
 
+def trace_progress(stage: str) -> None:
+    trace = _active_trace.get()
+    if trace is not None:
+        trace.progress(stage, running=True)
+
+
 @contextmanager
 def model_call(stage: str, model: str, *, kind: str = "model", **inputs):
     trace = _active_trace.get()
@@ -195,6 +206,8 @@ def model_call(stage: str, model: str, *, kind: str = "model", **inputs):
     record = {"image_id": trace.image_id, "source_image": trace.source_path,
               "kind": kind, "stage": stage, "model": model, "inputs": inputs}
     call = ModelCall(path, record)
+    if kind == "model":
+        trace.progress(stage, model, running=True)
     try:
         yield call
     except Exception as exc:
@@ -204,6 +217,8 @@ def model_call(stage: str, model: str, *, kind: str = "model", **inputs):
         record["output"] = call.output
         path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         trace.add_call(call)
+        if kind == "model":
+            trace.progress(stage, model)
         print(f"[{trace.image_id}] {stage} · {model} -> {path}", flush=True)
 
 
@@ -216,6 +231,7 @@ def trace_result(stage: str, result: dict, *, inputs: dict | None = None,
     if result.get("image_id") and result["image_id"] != trace.image_id:
         trace_image(result["image_id"])
     try:
+        trace.progress(stage)
         with model_call(stage, "Python", kind="pipeline", **(inputs or {})) as call:
             call.output = dict(result)
             for name, source in (artifacts or {}).items():

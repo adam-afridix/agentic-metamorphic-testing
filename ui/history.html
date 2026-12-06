@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101112">
+  <title>Run History · Metamorph</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/run-pages.js" defer></script>
+</head>
+<body data-page="history">
+  <header class="masthead">
+    <div class="brand"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Metamorph</span></div>
+    <span class="project">VisDrone <span aria-hidden="true">/</span> YOLOv8n</span>
+    <nav class="app-nav" aria-label="Workspace">
+      <a href="/">Live Run</a><a href="/new-run" id="new-tab" hidden>New Run</a><a href="/history" aria-current="page">Run History</a>
+    </nav>
+    <span id="connection" class="connection" role="status"><i></i><span>Connecting</span></span>
+  </header>
+  <main class="subpage">
+    <div class="page-heading"><h1>Run History</h1><a id="new-run" class="primary" href="/new-run" hidden>+ New run</a></div>
+    <section class="surface history" aria-label="Saved runs">
+      <div class="history-controls">
+        <label for="run-search">Find a run</label>
+        <input id="run-search" type="search" placeholder="Run name or pipeline">
+        <button id="refresh-history" type="button" class="secondary">Refresh</button>
+      </div>
+      <p id="history-message" class="page-message" role="status">Loading saved runs…</p>
+      <div id="history-table" class="history-table" hidden>
+        <table>
+          <thead><tr><th scope="col">Run</th><th scope="col">Status</th><th scope="col">Images</th><th scope="col">YOLO outcomes</th><th scope="col">Duration</th><th scope="col">Actions</th></tr></thead>
+          <tbody id="history-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -18,7 +18,7 @@ from sqlite3 import Error as SQLiteError
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from amt.mr_generation.model_io import trace_image, trace_models, trace_result
+from amt.mr_generation.model_io import trace_image, trace_models, trace_progress, trace_result
 from amt.mr_generation.ollama_generation import OllamaStages
 from amt.mr_generation.attempt_memory import AttemptMemory, scene_features
 from amt.mr_generation.prompt_builder import image_context
@@ -694,6 +694,8 @@ def main() -> int:
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
     parser.add_argument("--limit", type=int, help="process at most this many new images")
     parser.add_argument("--output", type=Path, help="override the JSONL candidate output path")
+    parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "config.yaml",
+                        help="load pipeline configuration from this YAML file")
     parser.add_argument("--show-model-io", "--show-model-output", dest="show_model_output", action="store_true",
                         help="write a browser report and per-call model inputs and outputs beside the candidate file")
     parser.add_argument("--overwrite", action="store_true",
@@ -701,7 +703,7 @@ def main() -> int:
     args = parser.parse_args()
 
     import yaml
-    config = yaml.safe_load((PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))
+    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     settings = config["mr_generation"]
     settings["ollama_host"] = os.environ.get("REPOFYP_OLLAMA_HOST", settings["ollama_host"])
     settings["show_model_output"] = args.show_model_output
@@ -983,6 +985,7 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                 memory.selection(image.image_id, args.iteration, mr, portable_artifact_path(str(image.image_path)),
                                  scene_features(image, mr))
             if args.execute_code and mr.get("type") == "code_image":
+                trace_progress("Code transform")
                 expected_id = f"MR-{image.image_path.stem}-I{args.iteration}"
                 code_record = {
                     "image_id": image.image_id, "mr_id": mr.get("mr_id"), "iteration": args.iteration,
