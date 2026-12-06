@@ -5,7 +5,7 @@ This chapter preserves the Iteration~1 contribution record and documents the fin
 
 \section{Work Completed at the Mid-Evaluation}
 \begin{itemize}
-    \item Problem, domain and scope rewritten after the 14 September 2026 rejection, agreed in meetings with the supervisor and with the NESCOM ASCEND Tower supervisor, Dr.\ Rabnawaz, and approved at the 5 October 2026 re-defence.
+    \item Problem, domain and scope rewritten after the 14 September 2026 rejection, agreed in meetings with the supervisor and with the ASCEND supervisor, Dr.\ Rabnawaz, and approved at the 5 October 2026 re-defence.
     \item Four base papers reviewed; validation-check research added as Q5 (Chapter~2).
     \item Requirements baselined with identifiers, acceptance checks and a traceability matrix linked to the code (Chapter~4).
     \item Design baseline written as contracts, decisions and processes, with ten design diagrams (Chapters 4, 5 and 10).
@@ -20,7 +20,7 @@ This chapter preserves the Iteration~1 contribution record and documents the fin
     \item Iteration~2: real reward from executions, fixed-order baseline, per-class mAP baseline with a VisDrone-trained YOLOv8n, model registry, VLM scene description, test memory, first image-level gate checks and the human calibration sample.
     \item Fix the open defects D-01 to D-05 (Table~\ref{tab:defects}).
     \item Keep the design diagrams (Appendix~\ref{app:diagrams}) in step with the code as Iteration~2 changes the design.
-    \item FYP-2: generative editing, repair cycle, Faster R-CNN and EF-DETR, the NESCOM ASCEND Tower dataset adapter (the dataset has not been provided yet) and custom detectors, fine-tuning of white-box models, and deployment on the NESCOM ASCEND Tower offline GPU systems.
+    \item FYP-2: generative editing, repair cycle, Faster R-CNN and EF-DETR, the ASCEND dataset adapter (the dataset has not been provided yet) and custom detectors, fine-tuning of white-box models, and deployment on the ASCEND offline GPU systems.
 \end{itemize}
 
 \section{Individual Responsibilities}
@@ -59,7 +59,7 @@ All & Re-defence presentation, this report, action register & -- & Slides; Chapt
 \begin{itemize}
     \item \textbf{Remote:} \path{https://github.com/adam-afridix/agentic-metamorphic-testing}.
     \item \textbf{Branching:} one feature branch per member (\path{feat/adam-foundation}, \path{feat/saim-generation}, \path{feat/hanzlah-selection}) plus \path{feat/run-report}, each merged into \texttt{main} with a merge commit.
-    \item \textbf{Mid-1 baseline:} \texttt{main} at \texttt{39923ad} (merge of the run-report branch). This commit is tagged \texttt{mid1} at the Mid-1 evaluation, and \texttt{final1} follows at FYP-1 Final.
+    \item \textbf{Mid-1 baseline:} \texttt{main} at \texttt{39923ad} (merge of the run-report branch). Appendix~\ref{app:repository} records the baseline and the later FYP-1 revisions by commit hash.
     \item \textbf{What is not in git:} the VisDrone images, \texttt{yolov8n.pt} and run outputs are excluded by \texttt{.gitignore}, for licence and size reasons.
 \end{itemize}
 Appendix~\ref{app:repository} gives the full commit log and the source tree.
@@ -110,7 +110,7 @@ Cursor agent (Claude models) & Drafting and editing the LaTeX of this report; Ti
 \end{tabularx}
 \end{table}
 
-Documented experimental observations are tied to saved runs and their revisions. Chapter~\ref{ch:experiments} identifies illustrative values separately. Member responsibilities are recorded in Table~\ref{tab:contrib}. The FYP-1 disclosure sheet (handbook Form~13) is in Appendix~\ref{app:form13}.
+Documented experimental observations are tied to saved runs and their revisions. Chapter~\ref{ch:experiments} describes the evaluation protocols and their evidence requirements. Member responsibilities are recorded in Table~\ref{tab:contrib}. The FYP-1 disclosure sheet (handbook Form~13) is in Appendix~\ref{app:form13}.
 
 \section{External Components and Dependencies}
 The executable dependencies are those in Table~\ref{tab:deps}. Python libraries are pinned by version range in \texttt{requirements.txt}; PyTorch is installed separately for the local CUDA version. No paid or cloud AI API is used.
@@ -132,7 +132,7 @@ Generative edits change semantics & High & Layered gate; fallback to determinist
 6\,GB GPU / high compute cost & High & Detections cached per image; small local LLM; configurable steps \\
 COCO YOLOv8n misses three VisDrone classes & Medium & VisDrone-trained YOLOv8n in Iteration~2 (D-02) \\
 Fine-tuning does not improve mAP & Medium & Report as found; separate SC4 from SC5 \\
-NESCOM ASCEND Tower data late or in a different format & Medium & Develop on VisDrone; dataset adapter (FR-M1-04) \\
+ASCEND data late or in a different format & Medium & Develop on VisDrone; dataset adapter (FR-M1-04) \\
 Custom detectors are inference-only or in an unsupported format & Medium & Black-box adapter (FR-M2-07); skip fine-tuning for that model \\
 Findings on VisDrone do not transfer to the target domain & Medium & Re-baseline each model on its own data; re-parameterise MRs \\
 Air-gapped install fails on their GPU systems & Medium & Offline bundle; rehearsal with network off (AC-8) \\
@@ -147,7 +147,7 @@ Licence / provenance gap & Low & Record VisDrone and weight sources; no public r
 \section{Security and Privacy Considerations}
 UAV frames can contain identifiable people and plates. Processing is local. The project does not attempt re-identification. Generated images are labelled synthetic. Licences of VisDrone, YOLOv8, Qwen and the embedding model are recorded before any public demo artefact is released.
 
-NESCOM ASCEND Tower data and custom models are expected to be sensitive. The access conditions agreed with Dr.\ Rabnawaz are: the data and models stay on their offline systems and are processed there by the team; nothing is copied to personal machines or to the public repository; generated images and reports stay on their storage; and any figure or screenshot used in a report is approved by them first. The team will also follow any clearance or non-disclosure conditions they add when the data is provided.
+ASCEND data and custom models are expected to be sensitive. The access conditions agreed with Dr.\ Rabnawaz are: the data and models stay on their offline systems and are processed there by the team; nothing is copied to personal machines or to the public repository; generated images and reports stay on their storage; and any figure or screenshot used in a report is approved by them first. The team will also follow any clearance or non-disclosure conditions they add when the data is provided.
 
 \section{Limitations Recorded at the Mid-Evaluation}
 \begin{itemize}
@@ -156,7 +156,7 @@ NESCOM ASCEND Tower data and custom models are expected to be sensitive. The acc
     \item There is no conventional mAP baseline yet.
     \item MR validation is static: it checks that an MR is well formed and executable, not that it is a good test; image-level checks are not built.
     \item Segmentation, classification and tracking are interface-only.
-    \item NESCOM ASCEND Tower models and datasets have not been executed, and their offline GPU systems have not been accessed.
+    \item ASCEND models and datasets have not been executed, and their offline GPU systems have not been accessed.
 \end{itemize}
 
 \section{Final FYP-1 Development Evidence}

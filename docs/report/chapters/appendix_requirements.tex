@@ -6,10 +6,10 @@
     \item \textbf{UC-01 Register models and dataset.} Actor: ML engineer. Input: one or more detectors (Ultralytics weights, an ONNX or TorchScript export, or a local inference-only package), a class-map file per model, and a dataset folder with a supported annotation adapter. Output: a campaign stub with a registry entry and weights digest per MUT, and source IDs. Exception: reject a model whose classes cannot be mapped onto the campaign ontology.
     \item \textbf{UC-02 Configure campaign.} Actor: ML engineer. Input: enabled MRs, budget \(B\), policy, IoU tolerance, device, and the MUTs to test. Output: a versioned config stored with the campaign.
     \item \textbf{UC-06 View failure profile.} Actor: ML engineer or researcher. Output: tables of violations by MR, class and scene attribute for each MUT, each row linked to the image pair.
-    \item \textbf{UC-07 Export report.} Actor: any human user. Output: a folder that can rebuild the tables without rerunning any MUT. On NESCOM ASCEND Tower systems, export requires the collaborators' approval.
+    \item \textbf{UC-07 Export report.} Actor: any human user. Output: a folder that can rebuild the tables without rerunning any MUT. On ASCEND systems, export requires the collaborators' approval.
     \item \textbf{UC-08 Compare selection strategies.} Actor: researcher. Extends UC-04 with three policies and the same \(B\). Output: unique validated violations per policy.
     \item \textbf{UC-09 Fine-tune and re-test.} Actor: ML engineer. Precondition: the MUT's weights and training configuration are available. Input: export of violating cases grouped by \texttt{source\_id}. Output: new weights plus a before/after mAP pair. Exception: refuse the export if any source appears in the held-out set; inference-only models skip this use case.
-    \item \textbf{UC-10 Run offline on NESCOM ASCEND Tower systems.} Actor: NESCOM ASCEND Tower operator. Same as UC-03 and UC-04 with their dataset adapter, class ontology and custom models, installed from an offline bundle with the network disabled.
+    \item \textbf{UC-10 Run offline on ASCEND systems.} Actor: ASCEND operator. Same as UC-03 and UC-04 with their dataset adapter, class ontology and custom models, installed from an offline bundle with the network disabled.
     \item \textbf{UC-11 Compare models.} Actor: ML engineer or researcher. Runs UC-03 and UC-04 on every selected MUT with the same follow-up cases and reports the failure profiles side by side.
 \end{itemize}
 

@@ -17,7 +17,7 @@ The automated tests are grouped in Table~\ref{tab:repo-tests} and live in the re
 \tcresult{Pass --- \path{test_dataset_pairs_and_loads}, \path{test_dataset_detects_unpaired_files}.}
 
 \subsection*{TC-M1-03 Second dataset adapter}
-\textbf{Setup:} A fixture in a second annotation format (for example COCO JSON or YOLO text), standing in for the NESCOM ASCEND Tower format until their dataset is provided.\\
+\textbf{Setup:} A fixture in a second annotation format (for example COCO JSON or YOLO text), standing in for the ASCEND format until their dataset is provided.\\
 \textbf{Expected:} The same ground-truth schema as TC-M1-01, with classes mapped through the ontology; no change to M2--M9.\\
 \tcresult{Planned for FYP-2.}
 
@@ -88,7 +88,7 @@ The automated tests are grouped in Table~\ref{tab:repo-tests} and live in the re
 
 \subsection*{TC-M11-03 Offline install and run}
 \textbf{Setup:} A clean machine with no network; install from the offline bundle (wheels, weights and the Ollama model).\\
-\textbf{Expected:} Installation and a deterministic campaign complete; no outbound connection is attempted. Repeated on a GPU system at NESCOM ASCEND Tower when access is granted.\\
+\textbf{Expected:} Installation and a deterministic campaign complete; no outbound connection is attempted. Repeated on a GPU system at ASCEND when access is granted.\\
 \tcresult{Planned for FYP-2.}
 
 \section{Final acceptance evidence}

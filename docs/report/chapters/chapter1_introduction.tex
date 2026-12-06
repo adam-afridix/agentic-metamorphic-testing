@@ -8,7 +8,7 @@ The framework does not build a vision model from scratch. It treats an existing,
 The framework is \textbf{model-agnostic within the detection task}. It is not built around a single standard model. The approved design calls for multiple object detectors, including collaborator models, to use the same adapter contract. Work proceeds in two domain stages:
 \begin{enumerate}
     \item \textbf{Development domain (FYP-1):} the public VisDrone object-detection dataset (VisDrone-DET)~\cite{visdrone}, with YOLOv8n as the first \emph{reference} MUT. VisDrone is used because it is public, annotated and reproducible, so the framework can be built and checked before sponsor data is available.
-    \item \textbf{Target domain (FYP-2):} the dataset and custom detectors of NESCOM ASCEND Tower. The dataset has not been provided yet. When it arrives, the MR knowledge base, class ontology and tolerances are re-parameterised for it, and the framework is deployed and run on their offline GPU systems.
+    \item \textbf{Target domain (FYP-2):} the dataset and custom detectors of ASCEND. The dataset has not been provided yet. When it arrives, the MR knowledge base, class ontology and tolerances are re-parameterised for it, and the framework is deployed and run on their offline GPU systems.
 \end{enumerate}
 
 The framework combines two complementary forms of testing:
@@ -52,7 +52,7 @@ In each of these applications, an undetected failure of the vision model leads d
 
 The project is motivated by three needs:
 \begin{itemize}
-    \item \textbf{For the sponsor (NESCOM ASCEND Tower, NUST):} a repeatable, offline way to assess whether their own UAV detection models are robust enough before they are used on domain-specific data, and to compare several candidate models under the same tests. Their dataset has not been provided yet.
+    \item \textbf{For the sponsor (ASCEND):} a repeatable, offline way to assess whether their own UAV detection models are robust enough before they are used on domain-specific data, and to compare several candidate models under the same tests. Their dataset has not been provided yet.
     \item \textbf{For model developers:} evidence of \emph{which} conditions cause failures, rather than a single aggregate accuracy score.
     \item \textbf{For research:} evidence on whether LLM-assisted MR generation, learning-based MR selection and generative test-case creation discover more valid failures than fixed or random testing.
 \end{itemize}
@@ -64,7 +64,7 @@ The proposal panel asked for real-world evidence that this problem matters. Two 
     \item \textbf{Condition-dependent failures found by transformation testing.} DeepTest~\cite{deeptest} applied realistic transformations such as rain, fog, brightness and blur to driving images and found thousands of erroneous behaviours in three top-performing models of the Udacity self-driving challenge, even though the models performed well on their original test data.
 \end{itemize}
 
-These cases come from ground-level driving, but the same problem applies with greater force to UAV imagery, where objects are smaller, viewpoints and altitudes vary, and weather and lighting are not controlled. A case study on NESCOM ASCEND Tower data will be added in FYP-2, once their dataset and models are provided.
+These cases come from ground-level driving, but the same problem applies with greater force to UAV imagery, where objects are smaller, viewpoints and altitudes vary, and weather and lighting are not controlled. A case study on ASCEND data will be added in FYP-2, once their dataset and models are provided.
 
 \subsection*{Example Metamorphic Scenarios}
 Table~\ref{tab:mr-scenarios} gives examples of the metamorphic scenarios used for the UAV domain. Each is written in the Given--When--Then form adopted from AutoMT~\cite{automt}, with the \emph{Then} clause stated in terms of detections.
@@ -110,8 +110,8 @@ The objectives of the project are:
     \item Implement a metamorphic evaluation module that classifies each follow-up result as \emph{Pass}, \emph{Violation} or \emph{Inconclusive}, and records the result in a failure profile.
     \item Produce test reports summarising violations by MR, transformation, transformation strength and object class.
     \item Fine-tune the MUT using validated follow-up cases on which it failed, and measure the change in accuracy on the original test set and on held-out follow-up cases. Fine-tuning applies only to models whose weights and training configuration are made available; models supplied for inference only are tested and reported, not retrained.
-    \item Shift the framework to the NESCOM ASCEND Tower datasets, re-parameterise the MR knowledge base and class ontology for that data, and deploy and run the framework on their offline GPU systems.
-    \item Test multiple detection models with the same campaign, namely Faster R-CNN, EF-DETR and the NESCOM ASCEND Tower custom detectors, and compare their failure profiles with the reference YOLOv8n under an equal test budget.
+    \item Shift the framework to the ASCEND datasets, re-parameterise the MR knowledge base and class ontology for that data, and deploy and run the framework on their offline GPU systems.
+    \item Test multiple detection models with the same campaign, namely Faster R-CNN, EF-DETR and the ASCEND custom detectors, and compare their failure profiles with the reference YOLOv8n under an equal test budget.
 \end{enumerate}
 
 Objectives O1--O3 constitute the core testing pipeline. Objectives O4--O7 constitute the research contribution. Objectives O10 and O11 make the framework useful beyond one public model and dataset. Objective O9 closes the loop by using the discovered failures to improve the model. Failure discovery and model improvement are evaluated separately, so that an improvement in accuracy is never used as evidence that the tests themselves are valid. The assignment of objectives to iterations is given in Chapter~3.
@@ -149,18 +149,18 @@ YOLOv8n is \emph{not} treated as a standard or as the only model. It is the firs
 \begin{itemize}
     \item \textbf{Reference model:} YOLOv8n, COCO-trained with a class map in Iteration~1 and VisDrone-trained from Iteration~2.
     \item \textbf{Additional public detectors:} Faster R-CNN~\cite{ren2015fasterrcnn}, a two-stage region-proposal detector, and EF-DETR~\cite{cheng2024efdetr}, a lightweight transformer detector. They differ in architecture from YOLOv8n, so a failure that appears in all three is more likely to be a property of the scene than of one model family. Both are trained or fine-tuned for the ten VisDrone classes before comparison.
-    \item \textbf{Custom detectors:} detection models trained by NESCOM ASCEND Tower. These may be supplied as weights for white-box testing and fine-tuning, or as an inference-only package for black-box testing.
+    \item \textbf{Custom detectors:} detection models trained by ASCEND. These may be supplied as weights for white-box testing and fine-tuning, or as an inference-only package for black-box testing.
 \end{itemize}
 
 Each model is registered with a class-map file that maps its class names onto the campaign ontology. Classes that the model cannot map are dropped rather than silently compared against the wrong labels. The repository already applies this rule: \texttt{YoloDetector} keeps only COCO classes that appear in the class map, and the MR validator rejects any MR that refers to a class id outside VisDrone classes 1--10.
 
 \subsection*{Domain Transition}
-VisDrone-DET is the development domain, not the final one. In FYP-2 the framework moves to the NESCOM ASCEND Tower data. That dataset has not been provided yet, so its classes, annotation format and imaging conditions are unknown, and no adapter is written for it until the data arrives. The transition then requires:
+VisDrone-DET is the development domain, not the final one. In FYP-2 the framework moves to the ASCEND data. That dataset has not been provided yet, so its classes, annotation format and imaging conditions are unknown, and no adapter is written for it until the data arrives. The transition then requires:
 \begin{itemize}
     \item a dataset adapter for their annotation format, and a class ontology that matches their object classes;
     \item re-parameterised MR preconditions and tolerances, because object sizes, altitudes, sensors and scene types may differ from VisDrone;
     \item a new baseline for each sponsor model on sponsor data, so that later violations are judged against that model's own baseline;
-    \item deployment on the NESCOM ASCEND Tower offline GPU systems, where data and models never leave their environment.
+    \item deployment on the ASCEND offline GPU systems, where data and models never leave their environment.
 \end{itemize}
 
 Iteration~1 uses the VisDrone2019-DET \emph{test-dev} split (1{,}610 images) with its official annotations. The loader checks that every image has a matching annotation file and that every annotation line has eight fields. The COCO-trained \texttt{yolov8n.pt} weights are the official Ultralytics release~\cite{yolov8}. Neither the dataset nor the weights are stored in the repository.
@@ -178,21 +178,21 @@ Table~\ref{tab:scope} defines the scope boundaries.
 \midrule
 Object detection on still UAV images, fully implemented and evaluated & Full evaluation of segmentation, classification and tracking models (adapter interface only; optional extension) \\
 \addlinespace
-Task-aware, model-agnostic adapter; multiple detectors tested, with YOLOv8n as the first reference MUT and NESCOM ASCEND Tower custom detectors as target MUTs & Training a new detector from scratch \\
+Task-aware, model-agnostic adapter; multiple detectors tested, with YOLOv8n as the first reference MUT and ASCEND custom detectors as target MUTs & Training a new detector from scratch \\
 \addlinespace
-Conventional testing against VisDrone-DET ground truth, and later against NESCOM ASCEND Tower ground truth & Certifying a model as safe for deployment \\
+Conventional testing against VisDrone-DET ground truth, and later against ASCEND ground truth & Certifying a model as safe for deployment \\
 \addlinespace
 Predefined geometric and photometric MRs with automatically derived ground truth & Real-time or on-board testing during UAV flight \\
 \addlinespace
 LLM-assisted MR generation and contextual-bandit MR selection & Cloud-hosted LLM, VLM or vision APIs \\
 \addlinespace
-Generative test cases for semantic MRs, filtered by a validation gate & Datasets other than VisDrone-DET and the NESCOM ASCEND Tower data \\
+Generative test cases for semantic MRs, filtered by a validation gate & Datasets other than VisDrone-DET and the ASCEND data \\
 \addlinespace
 Failure profiling and test reporting & Video-based testing across consecutive frames \\
 \addlinespace
 Fine-tuning MUTs whose weights are available, using validated failing follow-up cases & Fine-tuning large foundation models (LLM, VLM, image editors) \\
 \addlinespace
-Domain transition to NESCOM ASCEND Tower datasets and deployment on their offline GPU systems & Retraining inference-only models whose weights are not supplied \\
+Domain transition to ASCEND datasets and deployment on their offline GPU systems & Retraining inference-only models whose weights are not supplied \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -201,7 +201,7 @@ Domain transition to NESCOM ASCEND Tower datasets and deployment on their offlin
 The framework is organised into the following modules. Each module is listed with its responsibility; the detailed design is given in Chapter~5.
 
 \begin{enumerate}[label=\textbf{M\arabic*.}]
-    \item \textbf{Dataset and Ground-Truth Manager:} loads images and annotations through dataset adapters (VisDrone-DET first, then the NESCOM ASCEND Tower formats), filters ignored regions, maps classes onto the campaign ontology, and stores test cases with their ground truth.
+    \item \textbf{Dataset and Ground-Truth Manager:} loads images and annotations through dataset adapters (VisDrone-DET first, then the ASCEND formats), filters ignored regions, maps classes onto the campaign ontology, and stores test cases with their ground truth.
     \item \textbf{Model Registry, Adapter and Execution Module:} registers each MUT with its format, class map and inference settings; wraps it behind a task-aware interface (for example Ultralytics weights, ONNX or TorchScript exports, or a local inference-only package); runs it on source and follow-up images with identical settings; and stores its predictions (for detection: class, bounding box and confidence) in a common format.
     \item \textbf{Conventional Evaluation Module:} compares predictions with ground truth and computes precision, recall and mAP per class.
     \item \textbf{Scene Understanding Module:} produces a structured description of each source image (for example, road type, viewpoint, object density, lighting) using a VLM, and a segmentation mask identifying editable regions such as road and roadside areas.
@@ -226,7 +226,7 @@ Table~\ref{tab:stakeholders} lists the stakeholders and user classes.
 \toprule
 \textbf{Stakeholder / User class} & \textbf{Characteristics and interest} \\
 \midrule
-Project sponsor (NESCOM ASCEND Tower, NUST) & Provide the target domain, custom detection models and offline GPU systems. The dataset has not been provided yet. They require evidence of model robustness, and a comparison between candidate models, before the models are used operationally. \\
+Project sponsor (ASCEND) & Provide the target domain, custom detection models and offline GPU systems. The dataset has not been provided yet. They require evidence of model robustness, and a comparison between candidate models, before the models are used operationally. \\
 \addlinespace
 ML / computer-vision engineers (primary users) & Supply a trained detector and dataset, configure MRs and test budgets, and use the failure profile to improve their models. Technically skilled in Python and deep learning. \\
 \addlinespace
@@ -243,7 +243,7 @@ Indirect stakeholders (traffic authorities, the public) & Affected by the reliab
 
 \section{Success Criteria}
 \label{sec:success}
-The project will be considered successful if the following criteria are met. The targets in SC1 and SC2 are those presented at the proposal re-defence; the numerical targets shown in red are the team's proposals and are awaiting the supervisor's agreement.
+The following criteria define how project success will be evaluated. SC1 and SC2 reflect the targets presented at the proposal re-defence. The other numerical thresholds are evaluation targets.
 
 \begin{enumerate}[label=\textbf{SC\arabic*.}]
     \item \textbf{MR selection quality:} at least 90\% of the MRs selected by the framework are valid for the given scene and context, as judged on a human-reviewed sample.
@@ -252,19 +252,19 @@ The project will be considered successful if the following criteria are met. The
     \item \textbf{Fault-finding power:} the framework reports valid MR violations in the MUT that are not visible from the conventional test-set metrics alone, each with the source image, follow-up image, MR and model outputs as evidence. Under an equal test budget, contextual-bandit selection is compared with fixed-order and random selection, and the result is reported whether or not the bandit performs better.
     \item \textbf{Improvement in accuracy:} for each MUT whose weights are available, the fine-tuned model achieves higher mAP than the original on held-out follow-up cases, without a drop of more than 1.0 mAP@0.5 points on the original test data of that domain.
     \item \textbf{Baseline and reproducibility:} per-class precision, recall and mAP for every registered MUT on its dataset, and the derived ground truth of geometric MRs, are reproducible from the repository.
-    \item \textbf{Domain validation:} the framework runs offline on the NESCOM ASCEND Tower GPU systems and executes on their custom models and datasets with configuration changes only (adapter, class map, MR parameters), and no changes to its core modules.
-    \item \textbf{Multi-model testing:} the same campaign runs on YOLOv8n, Faster R-CNN and EF-DETR, and later on the NESCOM ASCEND Tower custom detectors, and their failure profiles are reported side by side.
+    \item \textbf{Domain validation:} the framework runs offline on the ASCEND GPU systems and executes on their custom models and datasets with configuration changes only (adapter, class map, MR parameters), and no changes to its core modules.
+    \item \textbf{Multi-model testing:} the same campaign runs on YOLOv8n, Faster R-CNN and EF-DETR, and later on the ASCEND custom detectors, and their failure profiles are reported side by side.
 \end{enumerate}
 
 \section{Constraints and Assumptions}
 \subsection*{Constraints}
 \begin{itemize}
     \item \textbf{Offline operation:} all models (LLM, VLM, image editors and MUT), datasets and results must remain on local machines. Cloud AI APIs are not used, so that sponsor data does not leave the local environment.
-    \item \textbf{Compute:} the framework must run on the available GPU workstations. The development machine has an NVIDIA GTX 1660 Super with 6\,GB of memory, on which YOLOv8n runs on the GPU and Qwen3-4B runs locally through Ollama. Diffusion editors for generative MRs (FYP-2), larger generative models (for example FLUX.1-Fill) and LLMs need quantisation, CPU offloading or sequential loading, or the larger GPUs of the NESCOM ASCEND Tower offline systems.
-    \item \textbf{Air-gapped target environment:} the NESCOM ASCEND Tower systems are expected to have no internet access. Python packages, model weights and documentation must therefore be installable from an offline bundle, and the framework must not download anything at run time.
+    \item \textbf{Compute:} the framework must run on the available GPU workstations. The development machine has an NVIDIA GTX 1660 Super with 6\,GB of memory, on which YOLOv8n runs on the GPU and Qwen3-4B runs locally through Ollama. Diffusion editors for generative MRs (FYP-2), larger generative models (for example FLUX.1-Fill) and LLMs need quantisation, CPU offloading or sequential loading, or the larger GPUs of the ASCEND offline systems.
+    \item \textbf{Air-gapped target environment:} the ASCEND systems are expected to have no internet access. Python packages, model weights and documentation must therefore be installable from an offline bundle, and the framework must not download anything at run time.
     \item \textbf{Test budget:} generative edits and validation are slow, so the number of generated test cases per run is limited by a configurable budget.
     \item \textbf{Timeline:} the work must be completed within the two-semester FYP schedule.
-    \item \textbf{Sponsor data and models:} the NESCOM ASCEND Tower dataset has not been provided yet. Its content, format and the custom models depend on the collaborators, and may be restricted to their premises.
+    \item \textbf{Sponsor data and models:} the ASCEND dataset has not been provided yet. Its content, format and the custom models depend on the collaborators, and may be restricted to their premises.
 \end{itemize}
 
 \subsection*{Assumptions}
@@ -272,7 +272,7 @@ The project will be considered successful if the following criteria are met. The
     \item The VisDrone-DET annotations are treated as correct ground truth.
     \item The predefined MRs (for example, horizontal-flip equivariance) are valid for the scenes to which their preconditions apply.
     \item The VLM-based validation checks are sufficiently reliable to filter invalid generated images. This assumption is tested by the human-review sample in SC3.
-    \item When the NESCOM ASCEND Tower dataset is provided, it will include bounding-box annotations, or a format that a dataset adapter can convert to the campaign's ground-truth schema. No class list or annotation format is assumed before then.
+    \item When the ASCEND dataset is provided, it will include bounding-box annotations, or a format that a dataset adapter can convert to the campaign's ground-truth schema. No class list or annotation format is assumed before then.
     \item Custom detectors will be supplied either as weights in a supported format or as a local inference package that returns class, box and confidence.
     \item Robustness findings on VisDrone are not assumed to transfer to the target domain; each MUT is re-baselined on its own data.
 \end{itemize}
@@ -301,7 +301,7 @@ Legal & Dataset and model usage rights and provenance & Use only licensed datase
 
 \begin{itemize}
     \item \textbf{Privacy:} UAV imagery can contain identifiable people, vehicles and number plates. The framework processes images locally, does not attempt to identify individuals, and does not publish raw sponsor imagery.
-    \item \textbf{Data licensing and sensitivity:} VisDrone is used under its academic, non-commercial terms. NESCOM ASCEND Tower data and custom models are used only under the collaborators' terms, stay on their offline systems, and are not redistributed or included in the public repository. Reports produced on those systems are reviewed by the collaborators before any figure leaves their environment.
+    \item \textbf{Data licensing and sensitivity:} VisDrone is used under its academic, non-commercial terms. ASCEND data and custom models are used only under the collaborators' terms, stay on their offline systems, and are not redistributed or included in the public repository. Reports produced on those systems are reviewed by the collaborators before any figure leaves their environment.
     \item \textbf{Model and tool licences:} the licences of the open-source models used (for example YOLOv8 under AGPL-3.0, and the licences of the Qwen, FLUX, BrushNet and PowerPaint models) are recorded and respected.
     \item \textbf{Synthetic images:} generated follow-up images are used as test inputs and, after validation, as fine-tuning data. They are labelled as synthetic, their source image and edit are recorded, and they are not presented as real surveillance footage.
     \item \textbf{Responsible claims:} a model that passes the framework's tests is not certified as safe. Reports state the tested conditions and their limitations.

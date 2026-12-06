@@ -23,16 +23,16 @@ The architecture has five layers, shown in Figure~\ref{fig:architecture}. The fi
     \item \textbf{Orchestration layer:} the ten-step loop and the test memory (M11). This layer is the only place that advances campaign state.
     \item \textbf{Agent and analysis layer:} scene understanding (M4), MR generation and retrieval (M5), contextual-bandit selection (M6), and the quality gate (M8).
     \item \textbf{Execution layer:} deterministic and generative transforms (M7), the task-aware model adapter (M2), conventional evaluation (M3), and the detection-level oracle (M9).
-    \item \textbf{Local model-service layer:} the registered MUTs (the reference YOLOv8n, Faster R-CNN, EF-DETR and NESCOM ASCEND Tower custom detectors), a local Qwen LLM/VLM, CLIP, an optional open-vocabulary detector, OneFormer or an equivalent region model, and a local diffusion editor. None of these services is reached over the public internet.
+    \item \textbf{Local model-service layer:} the registered MUTs (the reference YOLOv8n, Faster R-CNN, EF-DETR and ASCEND custom detectors), a local Qwen LLM/VLM, CLIP, an optional open-vocabulary detector, OneFormer or an equivalent region model, and a local diffusion editor. None of these services is reached over the public internet.
 \end{enumerate}
 
 Data flow, as presented at the re-defence, is:
 
 \textit{Context \(\rightarrow\) select MR \(\rightarrow\) generate \(\rightarrow\) validate \(\rightarrow\) test \(\rightarrow\) learn.}
 
-Inputs are VisDrone still images during development and NESCOM ASCEND Tower images in the target domain. Context extraction uses a VLM description and, when available, a region mask. MR retrieval uses a clustered knowledge base and RAG. Adaptive selection chooses an MR and a configuration. Generation produces the follow-up. The quality gate applies semantic, manipulation and logical checks. Model evaluation compares source and follow-up predictions. Feedback updates rewards and memory, then the loop repeats.
+Inputs are VisDrone still images during development and ASCEND images in the target domain. Context extraction uses a VLM description and, when available, a region mask. MR retrieval uses a clustered knowledge base and RAG. Adaptive selection chooses an MR and a configuration. Generation produces the follow-up. The quality gate applies semantic, manipulation and logical checks. Model evaluation compares source and follow-up predictions. Feedback updates rewards and memory, then the loop repeats.
 
-The architecture is \emph{task-aware} and \emph{model-agnostic} at the adapter and oracle: no agent contains YOLO-specific code, so any detector that can be wrapped to return class, box and confidence can be tested. It is \emph{dataset-agnostic} at the dataset adapter and class ontology, which is what allows the move from VisDrone to the NESCOM ASCEND Tower datasets. Detection is the only task implemented and evaluated in this FYP.
+The architecture is \emph{task-aware} and \emph{model-agnostic} at the adapter and oracle: no agent contains YOLO-specific code, so any detector that can be wrapped to return class, box and confidence can be tested. It is \emph{dataset-agnostic} at the dataset adapter and class ontology, which is what allows the move from VisDrone to the ASCEND datasets. Detection is the only task implemented and evaluated in this FYP.
 
 \section{Architectural Components}
 \label{sec:components}
@@ -114,9 +114,9 @@ Table~\ref{tab:deps} lists third-party components. Iteration~1 versions are pinn
 \midrule
 YOLOv8n (Ultralytics) & Reference MUT & Local weights only; AGPL-3.0 noted \\
 Faster R-CNN, EF-DETR & Cross-model MUTs & Registered in FYP-2; licence recorded per model \\
-NESCOM ASCEND Tower detectors & Target MUTs & Stay on their offline systems; collaborator terms \\
+ASCEND detectors & Target MUTs & Stay on their offline systems; collaborator terms \\
 VisDrone-DET & Development data and GT & Academic licence \\
-NESCOM ASCEND Tower datasets & Target data and GT & Not copied off their systems \\
+ASCEND datasets & Target data and GT & Not copied off their systems \\
 ONNX Runtime (planned) & Exchange-format MUTs & Local; GPU or CPU provider \\
 Qwen3-4B via Ollama & MR generation, repair and selection & Local server at \texttt{localhost}; Apache-2.0 \\
 Qwen VLM (planned) & Scene description, image checks & Local weights; Iteration~2 \\
@@ -135,10 +135,10 @@ Diffusion editors, OneFormer (planned) & Generative edits, masks & Local; FYP-2 
 The decisions below are the ones that would be expensive to reverse. Each is justified against an alternative that was considered.
 
 \begin{enumerate}[label=\textbf{ADR-\arabic*.}]
-    \item \textbf{Offline, local models only.} Alternative: call GPT-4o or a hosted diffusion API, as AutoMT does. Rejected because NESCOM ASCEND Tower data must not leave their environment, and their GPU systems are expected to be air-gapped (NFR-S1, NFR-S4, FR-M11-02).
+    \item \textbf{Offline, local models only.} Alternative: call GPT-4o or a hosted diffusion API, as AutoMT does. Rejected because ASCEND data must not leave their environment, and their GPU systems are expected to be air-gapped (NFR-S1, NFR-S4, FR-M11-02).
     \item \textbf{Detection as the evaluated task, adapter for other tasks.} Alternative: implement detection, tracking and segmentation in one FYP. Rejected after the first proposal defence: the panel required a specific domain and a defensible primary scenario.
     \item \textbf{Model registry instead of a fixed MUT.} Alternative: build the pipeline around YOLOv8n. Rejected because the collaborators' custom detectors must be tested with the same campaign, and a framework tied to one model would be only a YOLO benchmark. YOLOv8n stays as the reference MUT.
-    \item \textbf{Public development domain, then the target domain.} Alternative: wait for NESCOM ASCEND Tower data before building anything. Rejected because the data and systems may arrive late; VisDrone allows the framework to be built and verified first, and the transition is a configuration change (dataset adapter, ontology, MR parameters).
+    \item \textbf{Public development domain, then the target domain.} Alternative: wait for ASCEND data before building anything. Rejected because the data and systems may arrive late; VisDrone allows the framework to be built and verified first, and the transition is a configuration change (dataset adapter, ontology, MR parameters).
     \item \textbf{AutoMT pipeline as backbone, with a learned selector and a layered gate.} Alternative: only predefined MRs (DeepTest-style) or only least-used retrieval (AutoMT). Rejected because the literature review showed generation without selection, and selection without generation.
     \item \textbf{Object-level oracle, not only an mAP drop.} Alternative: count a violation when mAP falls by more than 0.05~\cite{spieker2020amt}. Rejected for counting and enforcement use cases, which need to name the missed or hallucinated object.
     \item \textbf{Layered quality gate with cheap checks first.} Alternative: a single VLM judgement, or discard-only as in AutoMT. Rejected because AutoMT validates fewer than half of its follow-ups and because a VLM that both describes and judges can repeat its own error (Section~\ref{sec:validation-research}).
@@ -154,7 +154,7 @@ The decisions below are the ones that would be expensive to reverse. Each is jus
 The design has changed in documented ways since the original proposal. Silent change is not allowed after approval: each change below was presented at the re-defence or is recorded in Chapter~3.
 
 \begin{itemize}
-    \item \textbf{From general CV to UAV detection.} The first proposal described detection, tracking and segmentation without a fixed domain. After the 14 September 2026 rejection, the evaluated domain was fixed to UAV aerial surveillance, developed on VisDrone-DET and moving to the NESCOM ASCEND Tower datasets.
+    \item \textbf{From general CV to UAV detection.} The first proposal described detection, tracking and segmentation without a fixed domain. After the 14 September 2026 rejection, the evaluated domain was fixed to UAV aerial surveillance, developed on VisDrone-DET and moving to the ASCEND datasets.
     \item \textbf{From a single YOLO MUT to a model registry.} The re-defence prototype was built around one YOLOv8n. The repository puts the detector behind the \texttt{DetectorLike} interface with a configurable class map, and the design adds a registry so that Faster R-CNN, EF-DETR and the custom detectors can be tested.
     \item \textbf{From ground-truth-based verdicts to an MR oracle.} The executor compares the detector with itself on the source and follow-up images, through the MR's box map and threshold, and needs no ground truth. Ground truth is kept for the conventional baseline (M3).
     \item \textbf{MR generation and selection brought into Iteration~1.} Qwen generation with validation and repair, MR clustering, RAG and the bandit were built in Iteration~1, ahead of the plan, while the conventional baseline moved to Iteration~2 (Section~\ref{sec:progress}).
@@ -182,7 +182,7 @@ The main concepts are listed in Table~\ref{tab:domain} and drawn as a class diag
 Campaign & One configured run: MUTs, dataset split, policy, budget, seed \\
 RegisteredModel & A MUT entry: format, digest, class map, access type \\
 ClassOntology & Campaign class list and the mapping from each model and dataset \\
-SourceImage & An original UAV still with VisDrone or NESCOM ASCEND Tower ground truth \\
+SourceImage & An original UAV still with VisDrone or ASCEND ground truth \\
 SceneRecord & Structured description and optional editable-region mask \\
 MetamorphicRelation & A Given--When--Then contract plus executable rules \\
 FollowUpCase & A generated image, its parameters and its derived ground truth \\
@@ -233,7 +233,7 @@ Rejected cases are kept, not deleted, so that gate false-reject rates can be mea
 \subsection*{Fine-tune export}
 An image/label folder in the training format of the target MUT (YOLO format for the reference model), plus a manifest listing \texttt{source\_id} values used, so that held-out evaluation can exclude those sources (AC-7).
 
-No personal identifiers are stored. UAV frames may still contain faces or plates; they stay on the local machine (NFR-S1). On NESCOM ASCEND Tower systems, the whole campaign folder stays on their storage (NFR-S4).
+No personal identifiers are stored. UAV frames may still contain faces or plates; they stay on the local machine (NFR-S1). On ASCEND systems, the whole campaign folder stays on their storage (NFR-S4).
 
 \section{Process / Behavior Design}
 \label{sec:process}
@@ -296,7 +296,7 @@ Rejected cases may enter Repairing and return to Generated. Only Accepted cases 
 Independent of the loop: decode each source image, run the adapter, match predictions to ground truth, write the metric table. This process is also the first half of a fine-tune comparison.
 
 \subsection*{Deployment view}
-The deployment of the framework on the NESCOM ASCEND Tower offline GPU systems is shown in Figure~\ref{fig:deployment} in Chapter~\ref{ch:fyp2}.
+The deployment of the framework on the ASCEND offline GPU systems is shown in Figure~\ref{fig:deployment} in Chapter~\ref{ch:fyp2}.
 
 \section{Implemented workflow and persistence}
 \begin{figure}[!htbp]

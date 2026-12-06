@@ -19,7 +19,7 @@ The panel's comments were:
 
 The panel listed four concrete improvements: (1) make the project domain-specific, (2) come up with metamorphic scenarios, (3) find real-world case studies, and (4) present a small proof-of-concept (POC) experiment with Qwen vision models.
 
-\textbf{Our interpretation.} The original proposal described a general framework for detection, tracking and segmentation models with no fixed domain, so the panel could not judge what would actually be built and evaluated. The main response was therefore to fix one evaluation domain, \emph{UAV-based aerial surveillance}, with a public development dataset (VisDrone-DET, 10 classes) and a first reference model (YOLOv8n), a planned transition to the NESCOM ASCEND Tower datasets and custom detectors on their offline GPU systems, and the other vision tasks kept behind the task-aware model adapter. YOLOv8n is the starting point for development, not the only model that will be tested. The weak-understanding comment was addressed by giving each member primary ownership of one technical area (Section~\ref{sec:work-breakdown}), so that every member can explain and defend that area.
+\textbf{Our interpretation.} The original proposal described a general framework for detection, tracking and segmentation models with no fixed domain, so the panel could not judge what would actually be built and evaluated. The main response was therefore to fix one evaluation domain, \emph{UAV-based aerial surveillance}, with a public development dataset (VisDrone-DET, 10 classes) and a first reference model (YOLOv8n), a planned transition to the ASCEND datasets and custom detectors on their offline GPU systems, and the other vision tasks kept behind the task-aware model adapter. YOLOv8n is the starting point for development, not the only model that will be tested. The weak-understanding comment was addressed by giving each member primary ownership of one technical area (Section~\ref{sec:work-breakdown}), so that every member can explain and defend that area.
 
 \subsection*{Proposal Re-Defence (result issued 5 October 2026)}
 \textbf{Decision:} Approved.
@@ -51,7 +51,7 @@ Table~\ref{tab:action-register} lists every required change from both evaluation
 \bottomrule
 \endfoot
 \multicolumn{5}{l}{\emph{Raised at the proposal defence}} \\
-A1 & Make the project domain-specific; clarify scope and domain & Domain fixed to UAV aerial surveillance; VisDrone-DET and reference YOLOv8n for development, then NESCOM ASCEND Tower data and custom detectors; explicit in-scope and out-of-scope list & Done & Section~\ref{sec:scope}; re-defence slides 2 and 7 \\
+A1 & Make the project domain-specific; clarify scope and domain & Domain fixed to UAV aerial surveillance; VisDrone-DET and reference YOLOv8n for development, then ASCEND data and custom detectors; explicit in-scope and out-of-scope list & Done & Section~\ref{sec:scope}; re-defence slides 2 and 7 \\
 \addlinespace
 A2 & Problem statement and scope are ambiguous & Problem statement rewritten around three practical problems: coverage gaps, missing ground truth and annotation labour & Done & Section~\ref{sec:problem} \\
 \addlinespace
@@ -59,13 +59,13 @@ A3 & Every student must participate in answering questions & Each member owns on
 \addlinespace
 A4 & Weak presentation and understanding; work not explained & Internal rehearsals; each member presented his own area; live prototype demonstrated & Done & Re-defence result (``presented well'') \\
 \addlinespace
-A5 & Address real-world generalisability using MT principles & MRs model camera and environmental variations (lighting, weather, altitude, noise); validation on NESCOM ASCEND Tower data and custom detectors planned & Done & Section~\ref{sec:context}; Table~\ref{tab:mr-scenarios}; SC7 \\
+A5 & Address real-world generalisability using MT principles & MRs model camera and environmental variations (lighting, weather, altitude, noise); validation on ASCEND data and custom detectors planned & Done & Section~\ref{sec:context}; Table~\ref{tab:mr-scenarios}; SC7 \\
 \addlinespace
-A6 & Clarify applicability and framing with the supervisor & Framing agreed: a task-aware framework, evaluated in the UAV domain, with NESCOM ASCEND Tower as sponsor & Done & Meetings of 19 Sep and 24 Sep 2026 (Appendix~\ref{app:meetings}) \\
+A6 & Clarify applicability and framing with the supervisor & Framing agreed: a task-aware framework, evaluated in the UAV domain, with ASCEND as sponsor & Done & Meetings of 19 Sep and 24 Sep 2026 (Appendix~\ref{app:meetings}) \\
 \addlinespace
 A7 & Come up with metamorphic scenarios & Given--When--Then scenarios defined for UAV detection; 8 predefined MRs in the MR knowledge base, extended by validated Qwen-generated MRs & Done & Table~\ref{tab:mr-scenarios}; MR knowledge base \\
 \addlinespace
-A8 & Find real-world case studies & Documented failure cases added; a NESCOM ASCEND Tower case study follows when their data is provided & Partly & Section~\ref{sec:context} \\
+A8 & Find real-world case studies & Documented failure cases added; a ASCEND case study follows when their data is provided & Partly & Section~\ref{sec:context} \\
 \addlinespace
 A9 & Present a small experiment with Qwen models & Prototype with local Qwen models shown at the re-defence; Qwen3 now generates, repairs and selects MRs in the repository & Done & Chapter~\ref{ch:iteration1} \\
 \addlinespace
@@ -103,7 +103,7 @@ Iteration 2 (FYP-1, weeks 9--16) & Phase 2 -- MT core: reward from real executio
 \addlinespace
 Iteration 3 (FYP-2, weeks 1--8) & Phase 3 -- Agentic layer: generative image editing and the complete validation gate with repair; Faster R-CNN and EF-DETR registered; start of Phase 4 & O6, O9 (start), O11 (start) & FYP-2 Mid \\
 \addlinespace
-Iteration 4 (FYP-2, weeks 9--16) & Phase 4 -- Fine-tuning and testing of the whole pipeline; Phase 5 -- domain transition to NESCOM ASCEND Tower data and custom detectors, and offline deployment on their GPU systems & O8, O9, O10, O11 & FYP-2 Final \\
+Iteration 4 (FYP-2, weeks 9--16) & Phase 4 -- Fine-tuning and testing of the whole pipeline; Phase 5 -- domain transition to ASCEND data and custom detectors, and offline deployment on their GPU systems & O8, O9, O10, O11 & FYP-2 Final \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -193,7 +193,7 @@ Hanzlah Hassan & Context features; RAG index; disjoint LinUCB and eligibility; p
 \end{tabularx}
 \end{table}
 
-In FYP-2, Adam extends the transformation engine with generative editing and writes the dataset adapter for the NESCOM ASCEND Tower data once it is provided; Hanzlah registers Faster R-CNN, EF-DETR and the custom detectors and leads the cross-model failure analysis; and Saim completes the validation gate with repair and builds the fine-tuning pipeline (M12). All three members share the offline deployment on the NESCOM ASCEND Tower GPU systems.
+In FYP-2, Adam extends the transformation engine with generative editing and writes the dataset adapter for the ASCEND data once it is provided; Hanzlah registers Faster R-CNN, EF-DETR and the custom detectors and leads the cross-model failure analysis; and Saim completes the validation gate with repair and builds the fine-tuning pipeline (M12). All three members share the offline deployment on the ASCEND GPU systems.
 
 \section{Progress Against Plan}
 \label{sec:progress}
@@ -248,9 +248,9 @@ The rejection at the first proposal defence delayed approval by about three week
 \subsection*{Deviations from the Original Proposal}
 The following changes were made after the first proposal defence, in response to the panel's feedback, and were approved at the re-defence or agreed with the supervisor afterwards. Any further change to scope, schedule or architecture will be recorded and approved by the supervisor before it is acted upon.
 \begin{itemize}
-    \item \textbf{Domain:} narrowed from general computer-vision models to UAV aerial surveillance, developed on VisDrone-DET and moved to the NESCOM ASCEND Tower data in FYP-2.
-    \item \textbf{Models:} YOLOv8n is the first reference MUT, not the only one. The framework tests multiple detectors, including NESCOM ASCEND Tower custom models, through a model registry and adapter.
-    \item \textbf{Deployment target:} the framework is deployed on the NESCOM ASCEND Tower offline GPU systems, not only on the development workstation.
+    \item \textbf{Domain:} narrowed from general computer-vision models to UAV aerial surveillance, developed on VisDrone-DET and moved to the ASCEND data in FYP-2.
+    \item \textbf{Models:} YOLOv8n is the first reference MUT, not the only one. The framework tests multiple detectors, including ASCEND custom models, through a model registry and adapter.
+    \item \textbf{Deployment target:} the framework is deployed on the ASCEND offline GPU systems, not only on the development workstation.
     \item \textbf{Tasks:} detection is fully implemented and evaluated; segmentation, classification and tracking are supported only through the model adapter interface.
     \item \textbf{Fine-tuning:} added as a committed objective (O9, Phase 4) instead of an extension.
     \item \textbf{Validation research:} added as research question Q5 after the re-defence, and the validation gate was redesigned as a layered gate.
@@ -267,7 +267,7 @@ The main risks to the plan, presented at the re-defence, and their mitigations a
     \item \textbf{Generative edits change the scene semantics:} the semantic gate rejects such cases, and the framework falls back to deterministic transformations so that testing can continue.
     \item \textbf{High compute cost:} detections and context features are computed once per image and reused, each run has a configurable number of steps, and Qwen calls fall back to the bandit's choice when they fail.
     \item \textbf{Fine-tuning does not improve accuracy:} the result is reported as found. The ratio of follow-up to original training images and the choice of failure types are adjusted, and no accuracy claim is made without held-out evidence.
-    \item \textbf{NESCOM ASCEND Tower data, models or systems are not available in time:} development and the first evaluation use VisDrone-DET and public detectors, so only Phase 5 depends on the collaborators.
+    \item \textbf{ASCEND data, models or systems are not available in time:} development and the first evaluation use VisDrone-DET and public detectors, so only Phase 5 depends on the collaborators.
     \item \textbf{Custom detectors use an unsupported format or class set:} the adapter accepts several formats and a class-map file; an inference-only package is tested as a black box.
 \end{itemize}
 

@@ -3,15 +3,15 @@
 
 Requirements and acceptance criteria retain their approved identifiers. Tables describing planned or historical capabilities remain the scope baseline. Section~\ref{sec:current-traceability} records the current evidence and blocking conditions.
 
-This chapter baselines the software requirements for Mid-1. The requirements are derived from the approved scope (Section~\ref{sec:scope}), the stakeholders in Table~\ref{tab:stakeholders}, the objectives O1--O11, and the success criteria in Section~\ref{sec:success}. Two kinds of use case are distinguished: \emph{domain} cases, which explain why UAV detectors need to be tested, and \emph{system} cases, which describe how a user operates Metamorph.
+The software requirements use the Mid-1 baseline and the FYP-1 implementation traceability update. The requirements are derived from the approved scope (Section~\ref{sec:scope}), the stakeholders in Table~\ref{tab:stakeholders}, the objectives O1--O11, and the success criteria in Section~\ref{sec:success}. Two kinds of use case are distinguished: \emph{domain} cases, which explain why UAV detectors need to be tested, and \emph{system} cases, which describe how a user operates Metamorph.
 
-Numerical targets that are still awaiting the supervisor's agreement are shown in red.
+Performance and validation thresholds are listed in Section~\ref{sec:success}.
 
 \section{User Interactions / Use Cases}
 \label{sec:user-interactions}
 
 \subsection*{Domain Use Cases (Why the Model Matters)}
-The detectors to be tested, first public models and later the NESCOM ASCEND Tower custom models, are used in UAV aerial surveillance. The cases below are the operational situations in which a missed or unstable detection is costly. They are not features of Metamorph; they are the situations that the metamorphic scenarios in Table~\ref{tab:mr-scenarios} are written to stress.
+The detectors to be tested, first public models and later the ASCEND custom models, are used in UAV aerial surveillance. The cases below are the operational situations in which a missed or unstable detection is costly. They are not features of Metamorph; they are the situations that the metamorphic scenarios in Table~\ref{tab:mr-scenarios} are written to stress.
 
 \begin{itemize}
     \item \textbf{Traffic-flow monitoring:} detecting and counting cars, vans, trucks and buses at interchanges so that congestion can be measured.
@@ -23,7 +23,7 @@ The detectors to be tested, first public models and later the NESCOM ASCEND Towe
 Search-and-rescue, agriculture, disaster mapping and autonomous-vehicle training also use aerial detection, but they are outside the committed evaluation of this FYP.
 
 \subsection*{System Use Cases (How Metamorph Is Used)}
-Table~\ref{tab:uc-list} lists the system use cases. The primary actor is the ML / computer-vision engineer who supplies one or more trained detectors and a dataset. The QA engineer and the researcher share most of the same interactions with a narrower goal (regression testing or method comparison). The NESCOM ASCEND Tower operator runs an already configured campaign on the collaborators' offline GPU systems, with their own data and models.
+Table~\ref{tab:uc-list} lists the system use cases. The primary actor is the ML / computer-vision engineer who supplies one or more trained detectors and a dataset. The QA engineer and the researcher share most of the same interactions with a narrower goal (regression testing or method comparison). The ASCEND operator runs an already configured campaign on the collaborators' offline GPU systems, with their own data and models.
 
 \begin{table}[h]
 \centering
@@ -43,7 +43,7 @@ UC-06 & View failure profile & ML engineer / researcher & Inspect violations by 
 UC-07 & Export report & All human actors & Produce a reproducible test report \\
 UC-08 & Compare selection strategies & Researcher & Compare bandit, random and fixed-order selection \\
 UC-09 & Fine-tune and re-test & ML engineer & Train on validated failures and re-evaluate \\
-UC-10 & Run offline on NESCOM ASCEND Tower systems & NESCOM ASCEND Tower operator & Execute a configured campaign on their air-gapped GPU systems \\
+UC-10 & Run offline on ASCEND systems & ASCEND operator & Execute a configured campaign on their air-gapped GPU systems \\
 UC-11 & Compare models & ML engineer / researcher & Run one campaign on several MUTs and compare failure profiles \\
 \bottomrule
 \end{tabularx}
@@ -141,7 +141,7 @@ Each functional requirement has a unique identifier of the form FR-M$n$-$k$, whe
     \item \textbf{FR-M1-01 (Must):} The system shall load images and annotation files through a dataset adapter, starting with VisDrone-DET, and convert boxes to the campaign's ground-truth schema.
     \item \textbf{FR-M1-02 (Must):} The system shall exclude ignored regions (raw label 0) and the \emph{others} class (raw label 11) from training and evaluation.
     \item \textbf{FR-M1-03 (Must):} The system shall store each source image with a stable identifier, split name, and ground-truth list (class, box).
-    \item \textbf{FR-M1-04 (Must, FYP-2):} The system shall accept NESCOM ASCEND Tower datasets through a dedicated dataset adapter and a campaign ontology that matches their class set, without changes to other modules.
+    \item \textbf{FR-M1-04 (Must, FYP-2):} The system shall accept ASCEND datasets through a dedicated dataset adapter and a campaign ontology that matches their class set, without changes to other modules.
 \end{itemize}
 
 \subsection{Model Adapter and Execution (M2)}
@@ -244,14 +244,14 @@ Each functional requirement has a unique identifier of the form FR-M$n$-$k$, whe
 \subsection{Security}
 \begin{itemize}
     \item \textbf{NFR-S1:} Sponsor images, annotations, weights and logs shall not be uploaded to any external network service.
-    \item \textbf{NFR-S2:} Credentials, if any are later required for the NESCOM ASCEND Tower systems, shall not be stored in the repository.
+    \item \textbf{NFR-S2:} Credentials, if any are later required for the ASCEND systems, shall not be stored in the repository.
     \item \textbf{NFR-S3:} Generated images shall be labelled as synthetic in their metadata and shall not be published as real surveillance footage.
-    \item \textbf{NFR-S4:} NESCOM ASCEND Tower data, custom model weights and campaign outputs produced on their systems shall remain on those systems unless the collaborators approve an export.
+    \item \textbf{NFR-S4:} ASCEND data, custom model weights and campaign outputs produced on their systems shall remain on those systems unless the collaborators approve an export.
 \end{itemize}
 
 \subsection{Other Quality Attributes}
 \begin{itemize}
-    \item \textbf{NFR-O1 (Offline / portability):} The framework shall run with local weights only, on both the development workstation and the NESCOM ASCEND Tower offline GPU systems, and shall be installable from an offline bundle with no network access (SC7).
+    \item \textbf{NFR-O1 (Offline / portability):} The framework shall run with local weights only, on both the development workstation and the ASCEND offline GPU systems, and shall be installable from an offline bundle with no network access (SC7).
     \item \textbf{NFR-O4 (Extensibility):} Adding a new detector or a new dataset shall require only a registry entry, a class map and, if needed, an adapter class; no changes to M4--M9.
     \item \textbf{NFR-O2 (Fairness):} Evaluation tables shall report per-class metrics so that pedestrians, cyclists and tricycle classes are not hidden in an average.
     \item \textbf{NFR-O3 (Maintainability):} The MR schema and the prediction schema shall be versioned so that old campaigns remain readable.
@@ -284,7 +284,7 @@ AC-6 Gate agreement & Precision, recall and Cohen's kappa of the gate versus hum
 \addlinespace
 AC-7 Fine-tune split & No source image contributes follow-ups to both the fine-tuning set and the held-out evaluation set. & FR-M12-01, SC5 \\
 \addlinespace
-AC-8 Offline & A campaign completes with network access disabled, using only local weights, including on a GPU system at NESCOM ASCEND Tower. & FR-M11-02, SC7 \\
+AC-8 Offline & A campaign completes with network access disabled, using only local weights, including on a GPU system at ASCEND. & FR-M11-02, SC7 \\
 \addlinespace
 AC-9 Multi-model & The same campaign runs on two or more registered MUTs, and an unmappable model is rejected at registration. & FR-M2-05, 06, SC8 \\
 \bottomrule

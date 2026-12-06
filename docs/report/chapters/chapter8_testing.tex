@@ -10,7 +10,7 @@ Testing follows the same distinction as the success criteria: the \emph{framewor
 
 \begin{itemize}
     \item \textbf{Framework tests} ask whether loaders, transforms, box mapping, the oracle, the MR validator, the bandit and the selector behave as specified. A failing framework test is a product defect.
-    \item \textbf{MUT evaluation} asks whether a registered detector (the reference YOLOv8n, Faster R-CNN, EF-DETR, or a custom model from NESCOM ASCEND Tower) violates an MR. A MUT violation is a finding about that model, not a framework defect.
+    \item \textbf{MUT evaluation} asks whether a registered detector (the reference YOLOv8n, Faster R-CNN, EF-DETR, or a custom model from ASCEND) violates an MR. A MUT violation is a finding about that model, not a framework defect.
     \item \textbf{Portability tests} ask whether the same campaign runs on a second model, on a new dataset format, and on an offline GPU system without code changes.
     \item \textbf{Human review} calibrates the automatic checks; it does not replace them.
 \end{itemize}
@@ -121,7 +121,7 @@ TC-M11-03 & NFR-O1, AC-8 & Install from the offline bundle and run with the netw
 \end{itemize}
 
 \section{Acceptance Testing / Validation}
-For Mid-1 the acceptance set is AC-2 (box mapping of geometric MRs, TC-M7-01), AC-4 (one verdict per case, TC-M9-01) and the development-PC part of AC-8 (a campaign with only local models; Ollama is the only endpoint and it is local). AC-1 needs the conventional baseline of Iteration~2. AC-3, AC-5 and AC-6 need the image-level gate and the real reward. AC-7 needs the fine-tuning exporter. AC-9 needs Faster R-CNN and EF-DETR registered, and the NESCOM ASCEND Tower part of AC-8 needs access to their systems.
+For Mid-1 the acceptance set is AC-2 (box mapping of geometric MRs, TC-M7-01), AC-4 (one verdict per case, TC-M9-01) and the development-PC part of AC-8 (a campaign with only local models; Ollama is the only endpoint and it is local). AC-1 needs the conventional baseline of Iteration~2. AC-3, AC-5 and AC-6 need the image-level gate and the real reward. AC-7 needs the fine-tuning exporter. AC-9 needs Faster R-CNN and EF-DETR registered, and the ASCEND part of AC-8 needs access to their systems.
 
 \section{Edge and Failure Cases}
 These are the usual ways a metamorphic-testing framework blames a model for a tooling fault. Each is handled in the code and covered by a test, or planned:

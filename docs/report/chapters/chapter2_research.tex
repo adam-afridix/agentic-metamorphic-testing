@@ -99,7 +99,7 @@ Each follow-up is accepted only if it passes three checks: \emph{scenario alignm
 
 \textbf{Reported results.} On YOLOv7 with COCO, using background brightness, noise and blur MRs, violation-based clustering recovered the true MR categories with an Adjusted Rand Index of 0.81, against 0.08 for clustering by pixel-level input similarity. Across captioning models, clusters were stable across datasets for the same model (ARI around 0.90) but differed strongly between architectures (ARI 0.10--0.22). The method also exposed that high-parameter cropping and stretching behave almost identically.
 
-\textbf{Gap for our project.} SAME is an offline analysis performed after all MRs have been executed exhaustively. It does not select tests and does not handle generated MRs. Its key finding is that MR similarity depends on the model under test, so redundancy among our MRs must be measured separately on each MUT (the reference YOLOv8n, other public detectors and the NESCOM ASCEND Tower custom detectors) rather than assumed from the MR descriptions or carried over from one model to another.
+\textbf{Gap for our project.} SAME is an offline analysis performed after all MRs have been executed exhaustively. It does not select tests and does not handle generated MRs. Its key finding is that MR similarity depends on the model under test, so redundancy among our MRs must be measured separately on each MUT (the reference YOLOv8n, other public detectors and the ASCEND custom detectors) rather than assumed from the MR descriptions or carried over from one model to another.
 
 \subsection{LLM-Based Workflows for Metamorphic Testing}
 \textbf{What it does.} Cañizares et al.~\cite{canizares2026llmmt} propose a taxonomy of metamorphic-testing tasks that LLMs can assist, and an architecture in which every LLM task is followed by an \emph{improvement pipeline}: an evaluation task returns a quality rank and error messages, and if the result is not acceptable a fixer task repairs it. The cycle repeats until the result passes, a maximum number of iterations is reached, or quality stops improving. MRs are generated in an executable DSL (Gotten), so they can be checked automatically.
@@ -226,7 +226,7 @@ The literature evaluates metamorphic testing frameworks in several ways: expert 
     \item \textbf{Fine-tuned model:} mAP on held-out follow-up cases and on the original test set (SC5). Follow-up cases generated from the same source image are never split between training and evaluation, to avoid leakage.
 \end{itemize}
 
-\textbf{Design decision.} Metamorph uses a layered quality gate: deterministic region-preservation and schema checks first, then CLIP-based scenario and manipulation scores, then a local Qwen VLM judgement with an open-vocabulary detector as an independent confirmation. Thresholds are calibrated on a human-labelled sample, and a fixed share of accepted and rejected cases is reviewed by humans throughout testing to monitor the gate's accuracy. The proposed calibration sample is 200 images, with a target of at least 85\% gate--human agreement and Cohen's kappa $\geq 0.6$.
+\textbf{Design decision.} Metamorph uses a layered quality gate with schema checks, scenario and logical alignment, and edit-specific manipulation and annotation checks. CLIP supplies supplementary semantic evidence for diffusion edits. Grounding DINO proposes follow-up boxes for review. Chapter~\ref{ch:iteration2} describes the implemented stages. The calibration protocol uses human-labelled cases to assess the gate against the agreement targets in SC3.
 
 \section{Proposed Solution}
 \label{sec:proposed}
@@ -278,9 +278,9 @@ The solution addresses the gaps as follows:
     \item \textbf{G3 (wasted follow-ups):} a follow-up that fails validation is not discarded immediately. The failure reason (e.g.\ ``object not visible'') is used to repair the prompt or mask, and generation is retried up to a fixed limit.
     \item \textbf{G4 (redundancy):} violation vectors recorded during testing are clustered as in SAME. MRs in the same cluster are treated as redundant and can be grouped or down-weighted in the bandit.
     \item \textbf{G5 (offline):} GPT-4o is replaced by locally hosted open models. AutoMT itself reports using Qwen3-8B~\cite{qwen3} as one of its MR-generation LLMs, and our Iteration~1 prototype already runs Qwen3-4B locally through Ollama for MR generation, repair and selection; the Qwen3-VL vision-language model~\cite{qwen3vl} is the planned local VLM. Qwen2.5-VL~\cite{qwen25vl} is an alternative local VLM.
-    \item \textbf{G6 (UAV imagery):} MRs and the ontology are defined for top-down aerial scenes, first for the ten VisDrone classes and then for the NESCOM ASCEND Tower class set.
+    \item \textbf{G6 (UAV imagery):} MRs and the ontology are defined for top-down aerial scenes, first for the ten VisDrone classes and then for the ASCEND class set.
     \item \textbf{G7 (no improvement loop):} validated failing follow-up cases, with their automatically derived ground truth, form a training set for fine-tuning each MUT whose weights are available. The fine-tuned model is then re-tested with the same MRs.
-    \item \textbf{G8 (one model, one dataset):} a model registry and adapter accept several detector formats with a class-map file, and dataset adapters accept new annotation formats. The same campaign is run on each registered model, and moving to NESCOM ASCEND Tower data changes configuration, not core code.
+    \item \textbf{G8 (one model, one dataset):} a model registry and adapter accept several detector formats with a class-map file, and dataset adapters accept new annotation formats. The same campaign is run on each registered model, and moving to ASCEND data changes configuration, not core code.
 \end{itemize}
 
 \subsection*{Testing Workflow}
@@ -298,9 +298,9 @@ At run time, the framework executes the following ten steps for each test iterat
     \item Store the feedback, update the bandit's rewards and the test memory, and repeat.
 \end{enumerate}
 
-\textbf{Contribution statement.} \emph{Existing MT approaches automate MR generation or MR selection, but remain weak for UAV object detection, where relations must be object-level, edits are often invalid and failures are not fed back into the model. We contribute an offline, model-agnostic agentic framework that combines scene-aware MR generation, contextual-bandit selection, a layered validation gate and fine-tuning, and we evaluate it on several detectors, first on VisDrone-DET and then on NESCOM ASCEND Tower data and custom models on their offline GPU systems, using MR validity, gate pass rate and human agreement, valid violations found under an equal budget, and the accuracy gain of the fine-tuned model.}
+\textbf{Contribution statement.} \emph{Metamorph brings scene-aware MR generation, follow-up editing, layered validation and pair-level detector testing into a local workflow for UAV imagery. FYP-1 establishes the workflow on VisDrone-DET. The evaluation protocol measures MR validity, agreement with human reviewers and validated failures under equal test budgets. The next phase extends the framework to additional detectors and evaluates fine-tuning on held-out data.}
 
-The contributions above are proposed; their effectiveness will be measured against fixed-order and random selection and against discard-only validation, as defined in the success criteria (Section~\ref{sec:success}).
+Chapter~\ref{ch:iteration2} describes the FYP-1 implementation. The FYP-2 continuation covers multi-detector evaluation, generative repair and fine-tuning. Section~\ref{sec:success} defines the comparisons and acceptance criteria.
 
 \section{Complex Computing Problem}
 The project meets the characteristics of a complex computing problem as follows:
