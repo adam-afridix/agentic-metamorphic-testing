@@ -1,0 +1,75 @@
+\chapter{Form 13 --- External Tool / API / GenAI Disclosure Sheet}
+\label{app:form13}
+
+This sheet covers tool use in the project, the report, and earlier work retained as Iteration~1 evidence. See Section~\ref{sec:tools} for the development record and Chapter~\ref{ch:iteration2} for the current model workflow.
+
+{\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{.17\textwidth}
+  >{\raggedright\arraybackslash}p{.17\textwidth}
+  >{\raggedright\arraybackslash}p{.13\textwidth}
+  >{\raggedright\arraybackslash}p{.23\textwidth}
+  >{\raggedright\arraybackslash}p{.24\textwidth}@{}}
+\toprule
+\textbf{Tool / API / model / template} & \textbf{Where used} &
+\textbf{Category} & \textbf{Student contribution beyond the tool} &
+\textbf{Validation / risk control} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Tool / API / model / template} & \textbf{Where used} &
+\textbf{Category} & \textbf{Student contribution beyond the tool} &
+\textbf{Validation / risk control} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+ChatGPT, Claude, Grok & Coding assistance, debugging, tests and slide wording & Support &
+Designed the workflow, integrated and maintained code, and prepared the presentation. &
+The team reviewed code changes and checked presentation claims against project evidence and cited sources. \\
+\addlinespace
+Cursor and Codex & Report drafting and editing, LaTeX, diagrams, and evidence review & Support &
+Supplied project materials, implementation evidence and report requirements. &
+Check claims against source, Git history and recorded runs. Compile the report and review changed pages. Replace illustrative values with measured results before submission. \\
+\addlinespace
+FAST LaTeX template and TikZ-UML & Report formatting and design diagrams & Support &
+Wrote project-specific content, requirements and diagrams. &
+Compile the report and check layout, cross-references and correspondence with the implementation. \\
+\addlinespace
+Ollama, Qwen3, Qwen3-VL, Kimi Linear, Gemma 3 & Scene analysis, MR generation and selection, and validation judgments & Core-assist &
+Built prompts, operation schemas, retry and routing logic, and stage records. &
+Run models locally. Check response schemas, record reasons and retain uncertain cases for review. \\
+\addlinespace
+MiniLM and FAISS & Iteration~1 retrieval prototype & Core-assist &
+Built the retrieval corpus and connected it to candidate selection. &
+Apply eligibility and relation checks downstream. Historical implementation is described in Chapter~\ref{ch:iteration1}. \\
+\addlinespace
+OneFormer, FLUX Fill and InstructPix2Pix & Region masks and generative follow-ups & Core-assist &
+Implemented target resolution, mask and crop handling, image compositing, editor routing and checkpoint checks. &
+Review ambiguous targets and generated changes. Require independently reviewed labels for generative detector scoring where needed. \\
+\addlinespace
+CLIP and Grounding DINO & Supplementary semantic evidence and follow-up box proposals & Core-assist &
+Integrated model outputs with validation records and annotation review. &
+Record CLIP evidence separately. Treat proposed boxes as candidates for review. \\
+\addlinespace
+Ultralytics YOLO & Reference detector inference on image pairs & Core-assist &
+Implemented mapped-class matching, pair-level comparison and verdict reporting. &
+Apply the same checkpoint and inference settings to both images. Require current passing validation before inference and save both prediction lists. \\
+\end{longtable}
+}
+
+\begin{samepage}
+\textbf{Student declaration.} We confirm that the disclosure above is accurate to the best of our knowledge.
+
+\medskip
+\noindent
+\begin{tabularx}{\textwidth}{@{}p{.43\textwidth}Xp{.20\textwidth}@{}}
+\toprule
+\textbf{Member} & \textbf{Signature} & \textbf{Date} \\
+\midrule
+\studentone & \hrulefill & \hrulefill \\[0.65cm]
+\studenttwo & \hrulefill & \hrulefill \\[0.65cm]
+\studentthree & \hrulefill & \hrulefill \\
+\bottomrule
+\end{tabularx}
+\end{samepage}
