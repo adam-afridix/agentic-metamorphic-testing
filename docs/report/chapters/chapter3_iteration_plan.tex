@@ -72,7 +72,7 @@ A9 & Present a small experiment with Qwen models & Prototype with local Qwen mod
 \multicolumn{5}{l}{\emph{Raised at the proposal re-defence}} \\
 A10 & Conduct more research on validation checks & Validation checks reviewed and a layered quality gate designed; MR-level checks (syntax, executability, frame condition) implemented with a repair loop; image-level checks in Iteration 2 and FYP-2 & Partly & Section~\ref{sec:validation-research} \\
 \addlinespace
-A11 & Determine the best approach to evaluate generated outputs & Evaluation protocol defined for MRs, follow-ups, violations and the fine-tuned model; calibration sample in Iteration 2 & Partly & Section~\ref{sec:validation-research}; Section~\ref{sec:success} \\
+A11 & Determine the best approach to evaluate generated outputs & Evaluation protocol defined for MRs, follow-ups, violations and the fine-tuned model; calibration set in Iteration 2 & Partly & Section~\ref{sec:validation-research}; Section~\ref{sec:success} \\
 \addlinespace
 A12 & Continue improving presentation skills & Rehearsal with the supervisor before each evaluation; first rehearsal held for Mid-1 & Open & Meeting of 13 Oct 2026 (Appendix~\ref{app:meetings}) \\
 \end{longtable}
@@ -122,7 +122,7 @@ Iterations 1 and 2 together deliver modules M1--M7, M9 and M11 and the determini
     \item \textbf{MR oracle (M9, first part):} source detections mapped into the follow-up frame, one-to-one IoU matching, and a violation verdict from the MR's F1-agreement or recall-of-source threshold.
     \item \textbf{LLM MR generation and repair (M5, M8 first part):} Qwen3 through Ollama proposes MRs; a validator checks syntax, executability and frame condition; a fix loop returns the errors to Qwen until the MR passes or stops improving.
     \item \textbf{MR clustering (M5):} signatures and weighted Jaccard similarity, agglomerative clustering, and removal of near-duplicate generated MRs.
-    \item \textbf{Context, RAG and selection (M4 first part, M5, M6):} five image-context features from detections, a FAISS index over the domain knowledge and MRs, disjoint LinUCB over MRs with UCB1 or Thompson sampling over parameters, a hybrid mode in which Qwen chooses from the bandit's shortlist, and a random baseline. The reward is simulated in this iteration.
+    \item \textbf{Context, RAG and selection (M4 first part, M5, M6):} five image-context features from detections, a FAISS index over the domain knowledge and MRs, disjoint LinUCB over MRs with UCB1 or a Thompson policy over parameters, a hybrid mode in which Qwen chooses from the bandit's shortlist, and a random baseline. The reward is simulated in this iteration.
     \item \textbf{Run store and reports (M10, M11 first part):} every selection step written to \texttt{steps.jsonl} with the policy state, and an HTML report for every run.
 \end{itemize}
 
@@ -141,13 +141,13 @@ Iterations 1 and 2 together deliver modules M1--M7, M9 and M11 and the determini
     \item \textbf{Model registry (M2):} registry entries with format, class map and inference settings (I-REG), so that a second detector can be registered without code changes.
     \item \textbf{Scene understanding (M4):} a structured scene description from a local Qwen VLM added to the detection-based context features.
     \item \textbf{Test memory (M11):} one record per test case, decision and verdict (I-MEM), shared by all modules.
-    \item \textbf{Quality gate, first image-level checks (M8):} region-preservation and CLIP-based scenario checks for follow-up images, with thresholds calibrated on a first human-labelled sample.
+    \item \textbf{Quality gate, first image-level checks (M8):} region-preservation and CLIP-based scenario checks for follow-up images, with thresholds calibrated on an initial human-labelled set.
     \item \textbf{Failure profile (M9, M10):} violations summarised by MR, parameter and class.
 \end{itemize}
 
 \textbf{Deliverables:} the integrated core system, the measured selection and conventional baselines, the first validator-agreement result, and an updated report with the traceability matrix populated.
 
-\textbf{Evidence at FYP-1 Final:} an end-to-end demonstration of the loop on real rewards; a comparison of bandit, random and fixed-order selection; the per-class baseline table; and the gate's agreement with human review on the calibration sample.
+\textbf{Evidence at FYP-1 Final:} an end-to-end demonstration of the loop on real rewards; a comparison of bandit, random and fixed-order selection; the per-class baseline table; and the gate's agreement with human review on the calibration set.
 
 \section{Work Breakdown and Responsibilities}
 \label{sec:work-breakdown}
@@ -186,7 +186,7 @@ Table~\ref{tab:task-allocation} shows the tasks assigned to each member in the t
 \midrule
 Adam Afridi & Project scaffold and configuration; MR, detection and result schemas; VisDrone loader; YOLOv8n wrapper and class map; knowledge base and 8 seed MRs; transforms and executor; HTML run reports and \texttt{run\_pipeline.py}; merging the three branches & VisDrone-trained YOLOv8n; more deterministic transforms (fog, JPEG, noise, occlusion); failure-profile reports \\
 \addlinespace
-Saim Ali Abbasi & Ollama client with retries; prompt templates; MR generator and reply parser; validator and quality-aware fix loop; MR signatures and clustering; generation pipeline and scripts & Image-level quality-gate checks and the human calibration sample (M8); test memory (M11) \\
+Saim Ali Abbasi & Ollama client with retries; prompt templates; MR generator and reply parser; validator and quality-aware fix loop; MR signatures and clustering; generation pipeline and scripts & Image-level quality-gate checks and the human calibration set (M8); test memory (M11) \\
 \addlinespace
 Hanzlah Hassan & Context features; RAG index; disjoint LinUCB and eligibility; parameter policy and simulated reward; Qwen selector; selection loop, run store, metrics and \texttt{run\_select.py} & Real reward provider; fixed-order baseline; per-class mAP baseline (M3); model registry (M2); VLM scene description (M4) \\
 \bottomrule
@@ -262,7 +262,7 @@ The following changes were made after the first proposal defence, in response to
 \subsection*{Schedule Risks}
 The main risks to the plan, presented at the re-defence, and their mitigations are listed below. The full risk register is given in Section~\ref{sec:risks}.
 \begin{itemize}
-    \item \textbf{Invalid MRs:} generated MRs are checked for syntax, executability and frame condition, repaired by Qwen when they fail, and a sample is reviewed by humans.
+    \item \textbf{Invalid MRs:} generated MRs are checked for syntax, executability and frame condition, repaired by Qwen when they fail, and reviewers inspect a subset.
     \item \textbf{The simulated reward does not reflect real faults:} it is replaced by a reward from real executions in Iteration~2; the bandit and loop do not change, because the reward provider is a separate interface.
     \item \textbf{Generative edits change the scene semantics:} the semantic gate rejects such cases, and the framework falls back to deterministic transformations so that testing can continue.
     \item \textbf{High compute cost:} detections and context features are computed once per image and reused, each run has a configurable number of steps, and Qwen calls fall back to the bandit's choice when they fail.

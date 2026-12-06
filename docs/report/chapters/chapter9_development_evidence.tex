@@ -17,7 +17,7 @@ This chapter preserves the Iteration~1 contribution record and documents the fin
 
 \section{Work Identified at the Mid-Evaluation}
 \begin{itemize}
-    \item Iteration~2: real reward from executions, fixed-order baseline, per-class mAP baseline with a VisDrone-trained YOLOv8n, model registry, VLM scene description, test memory, first image-level gate checks and the human calibration sample.
+    \item Iteration~2: real reward from executions, fixed-order baseline, per-class mAP baseline with a VisDrone-trained YOLOv8n, model registry, VLM scene description, test memory, first image-level gate checks and the human calibration set.
     \item Fix the open defects D-01 to D-05 (Table~\ref{tab:defects}).
     \item Keep the design diagrams (Appendix~\ref{app:diagrams}) in step with the code as Iteration~2 changes the design.
     \item FYP-2: generative editing, repair cycle, Faster R-CNN and EF-DETR, the ASCEND dataset adapter (the dataset has not been provided yet) and custom detectors, fine-tuning of white-box models, and deployment on the ASCEND offline GPU systems.
@@ -105,7 +105,7 @@ ChatGPT, Claude, Grok & Help with repository code: explaining library APIs (Ultr
 \addlinespace
 ChatGPT, Claude, Grok & Limited help with the wording and layout of the re-defence slides & Content written by the team; every claim checked against the cited papers & All \\
 \addlinespace
-Cursor agent (Claude models) & Drafting and editing the LaTeX of this report; TikZ code for the design diagrams; checking bibliographic details by web search; comparing the report text with the repository, the slides and the panel emails & Every factual claim checked against the cited paper, the repository code, the test run or the panel emails; diagrams compiled and inspected page by page & All \\
+Cursor agent (Claude models) & Writing and editing the LaTeX of this report; TikZ code for the design diagrams; checking bibliographic details by web search; comparing the report text with the repository, the slides and the panel emails & Every factual claim checked against the cited paper, the repository code, the test run or the panel emails; diagrams compiled and inspected page by page & All \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -126,7 +126,7 @@ The executable dependencies are those in Table~\ref{tab:deps}. Python libraries 
 \toprule
 \textbf{Risk} & \textbf{Level} & \textbf{Mitigation} \\
 \midrule
-Invalid generated MRs & High & Validator, repair loop and human sample (A10, A11) \\
+Invalid generated MRs & High & Validator, repair loop and human review (A10, A11) \\
 Simulated reward does not reflect real faults & High & Real reward provider in Iteration~2 behind the same interface \\
 Generative edits change semantics & High & Layered gate; fallback to deterministic MRs \\
 6\,GB GPU / high compute cost & High & Detections cached per image; small local LLM; configurable steps \\

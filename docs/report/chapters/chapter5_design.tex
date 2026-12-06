@@ -269,7 +269,7 @@ Order of checks, cheapest first:
     \item CLIP scenario-alignment score between source and follow-up.
     \item Manipulation check: CLIP text--image score and, for inserts, an open-vocabulary detector that is not the MUT.
     \item Logical alignment of the Given--When--Then record.
-    \item Optional VLM judge. Human review is sampled, not required on every case.
+    \item Optional VLM judge. Reviewers inspect a subset of cases.
 \end{enumerate}
 A failed cheap check skips the expensive ones. Conflicting automatic checks produce Inconclusive, not Violation. The gate does not depend on the MUT, so a case accepted once is reused for every registered model.
 

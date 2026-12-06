@@ -205,7 +205,7 @@ Realism & Does the edit look like a real UAV image? & VLM-as-judge scoring of se
 \addlinespace
 Logical alignment & Are the Given, When and Then parts of the MR consistent? & Schema validation of the MR; consistency of repeated LLM answers (SelfCheckGPT~\cite{selfcheckgpt}) & Low to medium \\
 \addlinespace
-Human review & Do the automatic checks agree with people? & Two reviewers label a random sample; agreement measured with Cohen's kappa~\cite{cohen1960kappa} & High (sample only) \\
+Human review & Do the automatic checks agree with people? & Two reviewers label a randomly selected set of cases; agreement measured with Cohen's kappa~\cite{cohen1960kappa} & High (limited to reviewed cases) \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -318,7 +318,7 @@ The project meets the characteristics of a complex computing problem as follows:
     \item \textbf{Generative edit quality on UAV images.} FLUX.1-Fill and similar editors are trained mostly on ground-level photographs. Inserting a correctly scaled, top-down car or pedestrian into a high-altitude UAV image is harder than inserting a roadside object in a driving frame. AutoMT already reports only 46--50\% manipulation verification in its easier setting.
     \item \textbf{Small, dense objects.} Many VisDrone objects occupy only a few pixels. Small localisation shifts produce large IoU changes, so violation thresholds that are too strict will report false violations.
     \item \textbf{Defining detection-level relations.} Relations must state precisely which detections should change, and by how much. Natural model variability must be distinguished from genuine violations.
-    \item \textbf{Validator reliability.} The VLM checks used for scenario alignment and manipulation verification can be wrong. We will need a human-reviewed sample to estimate their accuracy (success criterion SC3).
+    \item \textbf{Validator reliability.} The VLM checks used for scenario alignment and manipulation verification can be wrong. We will need a human-reviewed set to estimate their accuracy (success criterion SC3).
     \item \textbf{Bandit cold start and reward design.} With many MRs and few iterations, the bandit's early choices are close to random. The reward must also avoid encouraging MRs that ``succeed'' only by producing invalid images.
     \item \textbf{Hallucinated or unexecutable MRs.} LLM-generated MRs may reference objects that cannot be inserted or relations that cannot be checked. They must be validated against the ontology and schema before entering the selector.
     \item \textbf{Compute limits.} A 12-billion-parameter diffusion editor, an 8-billion-parameter LLM, a VLM and the detector cannot all reside in GPU memory at once. Model loading, quantisation and batching must be scheduled.
@@ -340,7 +340,7 @@ Ontology-constrained Given--When--Then MRs gave higher validation rates than unc
 \addlinespace
 Fewer than half of generated follow-ups pass validation; manipulation verification is the weakest check. & AutoMT & Treat the validation gate as a core module and add a repair cycle before discarding. \\
 \addlinespace
-MR verdicts agree with humans in only 66.2\% of cases. & AutoMT & Report violations as potential failures with evidence, and measure validator agreement on a human-reviewed sample. \\
+MR verdicts agree with humans in only 66.2\% of cases. & AutoMT & Report violations as potential failures with evidence, and measure validator agreement on a human-reviewed set. \\
 \addlinespace
 A contextual bandit lowered detector precision to 23.1\% vs.\ 36.3\% for random selection, with little overhead. & Spieker \& Gotlieb & Use a contextual bandit for MR selection, and compare it with random and fixed-order baselines. \\
 \addlinespace

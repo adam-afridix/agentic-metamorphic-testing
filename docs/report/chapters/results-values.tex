@@ -1,6 +1,6 @@
-% Replace all sample table rows with measured values. Then set
-% \illustrativeresultsfalse in main.tex to remove the sample notices.
-% Precision, recall and AP are proportions.
+% Replace the planning values with measured values. Then set
+% \illustrativeresultsfalse in main.tex to remove the planning labels.
+% Per-class example precision, recall and AP are proportions.
 \newcommand{\baselineclassrows}{%
 Pedestrian & 1,240 & 0.64 & 0.52 & 0.57 & 0.31 \\
 People & 920 & 0.51 & 0.38 & 0.41 & 0.21 \\
@@ -12,7 +12,11 @@ Tricycle & 170 & 0.57 & 0.43 & 0.46 & 0.26 \\
 Awning-tricycle & 110 & 0.52 & 0.40 & 0.42 & 0.23 \\
 Bus & 160 & 0.76 & 0.62 & 0.67 & 0.44 \\
 Motor & 460 & 0.66 & 0.51 & 0.56 & 0.32 \\}
-\newcommand{\baselineoverallrow}{Macro average & 8,345 & 0.65 & 0.52 & 0.56 & 0.33 \\}
+% Measured aggregate from run 20261206-142334Z-e2392aap.
+% Values are percentages. Precision, recall and F1 are micro averages.
+\newcommand{\baselineaggregate}{Five mapped classes & 4.71 & 2.71 & 62.13 & 8.52 & 14.99 \\}
+\newcommand{\baselinecounts}{3,479 true positives, 2,121 false positives and 37,341 false negatives}
+\newcommand{\baselinecpu}{2.17\,s for the first batch and 447.62\,s across all batches}
 
 % Attempts, scored, unique violations, reward and minutes.
 \newcommand{\policyrows}{%

@@ -84,7 +84,7 @@ Four scripts in \texttt{scripts/} drive the package: \texttt{run\_generate.py} (
     \item \textbf{Configuration:} all paths, detector settings, the class map, the LLM host and model, the embedding model and the global seed (42) are in \texttt{config.yaml}. Each run records them in its report.
     \item \textbf{Schema enforcement:} MRs are Pydantic models. A relation must define either \texttt{min\_f1\_agreement} or \texttt{min\_recall\_of\_source}, and status moves from \emph{candidate} to \emph{validated} or \emph{rejected} only through the validator.
     \item \textbf{Local LLM:} Qwen3-4B is served by Ollama at \texttt{localhost:11434} with JSON output mode, temperature 0.4 (0.2 for repair and selection), a context of 8192 tokens and Qwen's thinking blocks stripped. After a server error the request is retried with a new seed and a mild repeat penalty.
-    \item \textbf{Determinism:} image sampling depends only on (seed, step), and the simulated reward noise on (seed, step), so two policies see the same images and the same noise, and an interrupted run resumes the same sequence.
+    \item \textbf{Determinism:} random image selection depends only on (seed, step), and the simulated reward noise on (seed, step), so two policies see the same images and the same noise, and an interrupted run resumes the same sequence.
     \item \textbf{Persistence:} each selection run writes \texttt{run.json}, \texttt{steps.jsonl}, \texttt{state.json} (LinUCB matrices, parameter statistics and random-generator states, replaced atomically) and \texttt{summary.json}.
     \item \textbf{Offline:} the only network endpoint is the local Ollama server; YOLO, MiniLM and Qwen weights are local files.
 \end{itemize}
@@ -138,7 +138,7 @@ The context of an image is a vector of five features computed from YOLO detectio
 \[
 \text{UCB}_a(x) = \hat\theta_a^\top x + \alpha\sqrt{x^\top A_a^{-1} x}, \qquad A_a = \lambda I + \sum x x^\top, \quad \hat\theta_a = A_a^{-1} \sum r\,x,
 \]
-with \(\alpha = 0.5\) in the pipeline and \(\lambda = 1\). Only the chosen arm is updated. A second, non-contextual learner (UCB1 or Thompson sampling) chooses the MR's parameter values. In hybrid mode the four highest-UCB MRs form a shortlist; RAG scores each against the image description; Qwen chooses one with a reason. If Qwen fails, answers with an MR outside the shortlist, or returns unparsable text, the bandit's top choice is used, so a language-model fault never stops a run.
+with \(\alpha = 0.5\) in the pipeline and \(\lambda = 1\). Only the chosen arm is updated. A second, non-contextual learner (UCB1 or a Thompson policy) chooses the MR's parameter values. In hybrid mode the four highest-UCB MRs form a shortlist; RAG scores each against the image description; Qwen chooses one with a reason. If Qwen fails, answers with an MR outside the shortlist, or returns unparsable text, the bandit's top choice is used, so a language-model fault never stops a run.
 
 \subsection*{Simulated reward}
 The reward in Iteration~1 comes from \texttt{SimulatedRewardProvider}, which encodes assumptions such as ``blur matters more on small objects'' and ``rotation pushes border objects out of the frame'', plus Gaussian noise. Because the simulator knows the best MR for each context, it also gives the regret of each choice. A policy that learns this reward shows that the learning machinery works; it is \emph{not} evidence that the favoured MRs find real faults in YOLOv8n. Replacing it with a reward computed from \texttt{ExecutionResult} is the first task of Iteration~2 and changes only the reward provider.
@@ -167,7 +167,7 @@ Tectonic / XeLaTeX & This report & Local compile \\
 \end{table}
 
 \section{Demonstration Evidence}
-The Mid-1 demonstration runs \texttt{scripts/run\_pipeline.py} live. Its HTML report shows, in order: the environment and setup checks; the knowledge base and the effect of each seed MR on one image; three RAG test searches; every Qwen proposal with its validation errors, repairs and final status; the MR clusters and similarity heat map; the MR pool; the context of each sampled image with its detections and ground truth; a step-by-step hybrid walkthrough with real YOLOv8n executions, verdicts and Qwen's reasons; and the comparison of bandit, hybrid and random on the simulated reward, with reward, regret and convergence curves. The report states on its results page that the reward is simulated and what that does and does not show.
+The Mid-1 demonstration runs \texttt{scripts/run\_pipeline.py} live. Its HTML report shows, in order: the environment and setup checks; the knowledge base and the effect of each seed MR on one image; three RAG test searches; every Qwen proposal with its validation errors, repairs and final status; the MR clusters and similarity heat map; the MR pool; the context of each selected image with its detections and ground truth; a step-by-step hybrid walkthrough with real YOLOv8n executions, verdicts and Qwen's reasons; and the comparison of bandit, hybrid and random on the simulated reward, with reward, regret and convergence curves. The report states on its results page that the reward is simulated and what that does and does not show.
 
 \section{Iteration Outcome}
 At the end of Iteration~1 the repository provides:

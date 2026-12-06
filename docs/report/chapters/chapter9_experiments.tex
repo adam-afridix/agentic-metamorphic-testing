@@ -1,34 +1,47 @@
 \chapter{Experimental Results and Discussion}
 \label{ch:experiments}
-\ifillustrativeresults
-\noindent\textbf{Illustrative data.} The experimental tables contain sample values for editing. Replace them with measured results in \path{chapters/results-values.tex} before submission. The archived observations are documented separately.
-\fi
 
 \section{Controlled evaluation protocol}
 Record the VisDrone split, source IDs, checkpoint identity, class map, ignored classes, revision, detector settings, hardware and random seeds. Keep derivatives grouped with their source and keep calibration images out of the held-out evaluation. Retain all attempts in the campaign ledger, including rejections and inconclusive outcomes.
 
 \section{Conventional detector baseline}
-Evaluate the reference detector on unmodified VisDrone images. Report precision and recall at the chosen operating point and average precision at IoU 0.50 and over 0.50--0.95. Support counts evaluated ground-truth instances. Derive the aggregate results from the evaluator under the documented class and ignore rules.
+The baseline evaluated 1,610 unmodified images from VisDrone2019-DET test-dev using the stock COCO-trained \texttt{yolov8n.pt} and raw VisDrone annotations. The run scored five directly mapped classes (bicycle, car, truck, bus and motor). Pedestrian, people, van, tricycle and awning-tricycle were excluded from scoring. The aggregate therefore measures performance on the shared class subset.
+
+The run used CPU inference with PyTorch~2.14.1+cpu and Ultralytics~8.4.228, image size 640, batch size 4, NMS IoU 0.70 and a maximum of 300 detections per image. The minimum confidence for AP calculation was 0.001. The fixed operating point used confidence 0.25 and matching IoU 0.50. Table~\ref{tab:measured-baseline} gives class-averaged AP and micro-averaged fixed-point metrics.
 
 \begin{table}[!htbp]
 \centering
-\caption[Conventional detector metrics on unmodified images]{\samplecaption Conventional detector metrics on unmodified images}
+\caption{Measured conventional baseline on VisDrone test-dev (\%)}
+\label{tab:measured-baseline}
+\begin{tabular}{lrrrrr}
+\toprule Scope & mAP50 & mAP50--95 & Precision & Recall & F1 \\
+\midrule
+\baselineaggregate
+\bottomrule
+\end{tabular}
+\end{table}
+
+The operating-point counts were \baselinecounts. The low recall indicates that many evaluated objects were missed at the fixed operating point. CPU forward-pass and transfer time was \baselinecpu. These timings cover conventional single-image inference stages. The output archive for run \path{20261206-142334Z-e2392aap} is \path{baseline-results.zip}.
+
+\ifillustrativeresults
+\begin{table}[!htbp]
+\centering
+\caption[Per-class reporting layout for ten classes]{Per-class reporting layout for ten classes\evaluationstatus}
 \begin{tabular}{lrrrrr}
 \toprule Class & Support & Precision & Recall & AP50 & AP50--95 \\
 \midrule
 \baselineclassrows
-\midrule
-\baselineoverallrow
 \bottomrule
 \end{tabular}
 \end{table}
+\fi
 
 \section{Equal-budget selection comparison}
 Random, fixed-order and contextual-bandit selection share a source pool, eligibility rules, detector, gate and attempt budget. Repeated runs use the recorded seeds. The campaign counts each validated violation once per run. Rejected and inconclusive cases consume budget.
 
 \begin{table}[!htbp]
 \centering
-\caption[Selection-policy comparison, mean per run]{\samplecaption Selection-policy comparison, mean per run}
+\caption[Selection-policy comparison, mean per run]{Selection-policy comparison, mean per run\evaluationstatus}
 \begin{tabular}{lrrrrr}
 \toprule Policy & Attempts & Scored & Unique violations & Reward & Minutes \\
 \midrule
@@ -42,7 +55,7 @@ Reviewers assess the scene, requested manipulation and usability of the follow-u
 
 \begin{table}[!htbp]
 \centering
-\caption[Gate decisions against adjudicated human review]{\samplecaption Gate decisions against adjudicated human review}
+\caption[Gate decisions against adjudicated human review]{Gate decisions against adjudicated human review\evaluationstatus}
 \begin{tabular}{lrr}
 \toprule Gate decision & Human accept & Human reject \\
 \midrule
@@ -58,7 +71,7 @@ Report violations alongside scored-case denominators. Inspect the stored records
 
 \begin{table}[!htbp]
 \centering
-\caption[Detector outcomes by operation]{\samplecaption Detector outcomes by operation}
+\caption[Detector outcomes by operation]{Detector outcomes by operation\evaluationstatus}
 \begin{tabular}{lrrr}
 \toprule Operation & Scored & Violations & Violation rate \\
 \midrule
@@ -69,7 +82,7 @@ Report violations alongside scored-case denominators. Inspect the stored records
 
 \begin{table}[!htbp]
 \centering
-\caption[Runtime and peak resource usage]{\samplecaption Runtime and peak resource usage}
+\caption[Runtime and peak resource usage]{Runtime and peak resource usage\evaluationstatus}
 \begin{tabular}{lr}
 \toprule Measurement & Value \\
 \midrule

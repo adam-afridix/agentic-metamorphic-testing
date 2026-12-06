@@ -246,9 +246,9 @@ Indirect stakeholders (traffic authorities, the public) & Affected by the reliab
 The following criteria define how project success will be evaluated. SC1 and SC2 reflect the targets presented at the proposal re-defence. The other numerical thresholds are evaluation targets.
 
 \begin{enumerate}[label=\textbf{SC\arabic*.}]
-    \item \textbf{MR selection quality:} at least 90\% of the MRs selected by the framework are valid for the given scene and context, as judged on a human-reviewed sample.
-    \item \textbf{Test-case generation quality:} at least 90\% of the follow-up cases that the quality gate accepts after the repair cycle are judged valid on the human-reviewed sample. The re-defence slides gave 90--99\%; the target is stated on accepted cases because rejected cases are discarded and cannot inflate the figure. The first-pass acceptance rate before repair and the number of discarded cases are reported alongside it. AutoMT reports 41--48\% validity for generative edits~\cite{automt}, so a low first-pass rate for generative MRs is expected and is not a failure of SC2. Deterministic MRs are valid by construction once their preconditions hold.
-    \item \textbf{Transformation validity:} accepted follow-up cases satisfy semantic and scenario alignment, manipulation verification and logical alignment, and the gate's decisions agree with human judgement on a reviewed sample of 200 images with agreement of at least 85\%, with Cohen's kappa $\geq 0.6$.
+    \item \textbf{MR selection quality:} at least 90\% of the MRs selected by the framework are valid for the given scene and context, as judged on a human-reviewed set.
+    \item \textbf{Test-case generation quality:} at least 90\% of the follow-up cases that the quality gate accepts after the repair cycle are judged valid on the human-reviewed set. The re-defence slides gave 90--99\%; the target is stated on accepted cases because rejected cases are discarded and cannot inflate the figure. The first-pass acceptance rate before repair and the number of discarded cases are reported alongside it. AutoMT reports 41--48\% validity for generative edits~\cite{automt}, so a low first-pass rate for generative MRs is expected and is not a failure of SC2. Deterministic MRs are valid by construction once their preconditions hold.
+    \item \textbf{Transformation validity:} accepted follow-up cases satisfy semantic and scenario alignment, manipulation verification and logical alignment, and the gate's decisions agree with human judgement on a reviewed set of 200 images with agreement of at least 85\%, with Cohen's kappa $\geq 0.6$.
     \item \textbf{Fault-finding power:} the framework reports valid MR violations in the MUT that are not visible from the conventional test-set metrics alone, each with the source image, follow-up image, MR and model outputs as evidence. Under an equal test budget, contextual-bandit selection is compared with fixed-order and random selection, and the result is reported whether or not the bandit performs better.
     \item \textbf{Improvement in accuracy:} for each MUT whose weights are available, the fine-tuned model achieves higher mAP than the original on held-out follow-up cases, without a drop of more than 1.0 mAP@0.5 points on the original test data of that domain.
     \item \textbf{Baseline and reproducibility:} per-class precision, recall and mAP for every registered MUT on its dataset, and the derived ground truth of geometric MRs, are reproducible from the repository.
@@ -271,7 +271,7 @@ The following criteria define how project success will be evaluated. SC1 and SC2
 \begin{itemize}
     \item The VisDrone-DET annotations are treated as correct ground truth.
     \item The predefined MRs (for example, horizontal-flip equivariance) are valid for the scenes to which their preconditions apply.
-    \item The VLM-based validation checks are sufficiently reliable to filter invalid generated images. This assumption is tested by the human-review sample in SC3.
+    \item The VLM-based validation checks are sufficiently reliable to filter invalid generated images. This assumption is tested by the human review specified in SC3.
     \item When the ASCEND dataset is provided, it will include bounding-box annotations, or a format that a dataset adapter can convert to the campaign's ground-truth schema. No class list or annotation format is assumed before then.
     \item Custom detectors will be supplied either as weights in a supported format or as a local inference package that returns class, box and confidence.
     \item Robustness findings on VisDrone are not assumed to transfer to the target domain; each MUT is re-baselined on its own data.
@@ -290,7 +290,7 @@ Table~\ref{tab:ethics} summarises the main risk in each area and how the project
 \midrule
 DEI & Model bias across object classes and imaging conditions & Test diverse scenes and conditions, and report failures per class \\
 \addlinespace
-Ethics & Generated MRs or follow-up images may be misleading & Human oversight of generated MRs and a sample of test cases, and an objective, task-aware oracle \\
+Ethics & Generated MRs or follow-up images may be misleading & Human oversight of generated MRs and a subset of test cases, and an objective, task-aware oracle \\
 \addlinespace
 Safety & Incorrect model behaviour in critical cases, such as missed pedestrians & Robustness testing with human validation of reported failures \\
 \addlinespace

@@ -122,12 +122,12 @@ Figure~\ref{fig:ssd} gives the system sequence diagram of UC-04. The system is t
 \midrule
 Actor & ML engineer or QA engineer \\
 Preconditions & At least one generated MR or follow-up image exists. \\
-Main flow & 1.~The actor opens the review queue (random sample, disagreements, or all flagged cases).
+Main flow & 1.~The actor opens the review queue (randomly selected cases, disagreements, or all flagged cases).
 2.~The system shows the source, the follow-up, the MR text, the gate scores and the MUT outputs.
 3.~The actor labels the MR as valid or invalid for the scene, and the follow-up as accept, reject or uncertain.
 4.~The labels are stored and used to compute gate agreement (SC3) and MR validity (SC1). \\
 Alternative / exception & Two reviewers may label the same case. Disagreements are kept for adjudication and are not silently overwritten. \\
-Postcondition & A human-labelled sample exists for calibrating and monitoring the quality gate. \\
+Postcondition & A human-labelled review set exists for calibrating and monitoring the quality gate. \\
 Related requirements & FR-M8-04, FR-M10-02 \\
 \bottomrule
 \end{longtable}
@@ -224,7 +224,7 @@ Each functional requirement has a unique identifier of the form FR-M$n$-$k$, whe
 \begin{itemize}
     \item \textbf{NFR-R1:} A crash in the LLM, VLM, editor or MUT shall fail that case and leave the campaign resumable from the last stored step.
     \item \textbf{NFR-R2:} Repeating a campaign with the same seed, weights, dataset split and settings shall reproduce the same baseline metrics (SC6).
-    \item \textbf{NFR-R3:} At least 90\% of selected MRs in the human-reviewed sample shall be valid for the scene (SC1).
+    \item \textbf{NFR-R3:} At least 90\% of selected MRs in the human-reviewed set shall be valid for the scene (SC1).
 \end{itemize}
 
 \subsection{Usability}
@@ -272,7 +272,7 @@ Table~\ref{tab:acceptance} states an objective check for each important requirem
 \midrule
 AC-1 Baseline & Per-class mAP table is produced from the repository for each registered MUT on its dataset split and matches a stored reference run. & FR-M3-01, SC6 \\
 \addlinespace
-AC-2 Derived GT & For a reviewed sample of geometric MRs, the derived follow-up boxes match a manual transform of the source boxes. & FR-M7-01, SC6 \\
+AC-2 Derived GT & For a reviewed set of geometric MRs, the derived follow-up boxes match a manual transform of the source boxes. & FR-M7-01, SC6 \\
 \addlinespace
 AC-3 No false blame & A follow-up that the gate rejects never appears as a MUT violation in the failure profile. & FR-M8-03, SC3 \\
 \addlinespace
@@ -280,7 +280,7 @@ AC-4 Oracle labels & Every accepted case has exactly one of \{Pass, Violation, I
 \addlinespace
 AC-5 Selection comparison & Bandit, random and fixed-order runs exist with the same \(B\), and unique validated violations are reported for each. & FR-M6-02, SC4 \\
 \addlinespace
-AC-6 Gate agreement & Precision, recall and Cohen's kappa of the gate versus human labels are reported on the review sample. & FR-M8-04, SC3 \\
+AC-6 Gate agreement & Precision, recall and Cohen's kappa of the gate versus human labels are reported on the reviewed cases. & FR-M8-04, SC3 \\
 \addlinespace
 AC-7 Fine-tune split & No source image contributes follow-ups to both the fine-tuning set and the held-out evaluation set. & FR-M12-01, SC5 \\
 \addlinespace
