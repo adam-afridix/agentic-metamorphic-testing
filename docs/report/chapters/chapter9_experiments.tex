@@ -2,19 +2,23 @@
 \label{ch:experiments}
 
 \section{Controlled evaluation protocol}
-Record the VisDrone split, source IDs, checkpoint identity, class map, ignored classes, revision, detector settings, hardware and random seeds. Keep derivatives grouped with their source and keep calibration images out of the held-out evaluation. Retain all attempts in the campaign ledger, including rejections and inconclusive outcomes.
+The conventional baseline evaluates the detector on original images across the full annotated VisDrone2019-DET test-dev split. The metamorphic evaluation assesses whether the detector follows the selected relation on original and follow-up image pairs. The two evaluations have different scopes and reporting denominators.
+
+Record the VisDrone split, source IDs, checkpoint identity, class map, annotation ignore rules, revision, detector settings, hardware and software versions. Use the saved baseline summary and per-class export to verify the conventional metrics. For metamorphic runs, retain all attempts in the campaign ledger, including cases stopped before inference. Keep derivatives grouped with their source and calibration images outside held-out evaluation. Record the run seeds and timing settings.
 
 \section{Conventional detector baseline}
+\label{sec:conventional-baseline}
 The baseline evaluated 1,610 unmodified images from VisDrone2019-DET test-dev using the stock COCO-trained \texttt{yolov8n.pt} and raw VisDrone annotations. The run scored five directly mapped classes (bicycle, car, truck, bus and motor). Pedestrian, people, van, tricycle and awning-tricycle were excluded from scoring. The aggregate therefore measures performance on the shared class subset.
 
-The run used CPU inference with PyTorch~2.14.1+cpu and Ultralytics~8.4.228, image size 640, batch size 4, NMS IoU 0.70 and a maximum of 300 detections per image. The minimum confidence for AP calculation was 0.001. The fixed operating point used confidence 0.25 and matching IoU 0.50. Table~\ref{tab:measured-baseline} gives class-averaged AP and micro-averaged fixed-point metrics.
+The run used CPU inference with PyTorch~2.14.1+cpu and Ultralytics~8.4.228, image size 640, batch size 4, NMS IoU 0.70 and a maximum of 300 detections per image. The minimum confidence for AP calculation was 0.001. The fixed operating point used confidence 0.25 and matching IoU 0.50. Table~\ref{tab:measured-baseline} gives class-averaged AP and micro-averaged operating-point metrics as percentages. At that operating point, support is the number of true positives plus false negatives across the five scored classes.
 
 \begin{table}[!htbp]
 \centering
-\caption{Measured conventional baseline on VisDrone test-dev (\%)}
+\caption{Measured conventional baseline on VisDrone test-dev}
 \label{tab:measured-baseline}
-\begin{tabular}{lrrrrr}
-\toprule Scope & mAP50 & mAP50--95 & Precision & Recall & F1 \\
+\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule Scope & Support & mAP50 & mAP50--95 & Precision & Recall & F1 \\
 \midrule
 \baselineaggregate
 \bottomrule
@@ -22,6 +26,34 @@ The run used CPU inference with PyTorch~2.14.1+cpu and Ultralytics~8.4.228, imag
 \end{table}
 
 The operating-point counts were \baselinecounts. The low recall indicates that many evaluated objects were missed at the fixed operating point. CPU forward-pass and transfer time was \baselinecpu. These timings cover conventional single-image inference stages. The output archive for run \path{20261206-142334Z-e2392aap} is \path{baseline-results.zip}.
+
+\section{Metamorphic pipeline results}
+The scenario below projects a campaign on 200 VisDrone source images. For each source, the pipeline generates MR candidates, selects an executable relation when possible, prepares the edit, and validates the follow-up. Validated pairs proceed to YOLOv8n. Cases stopped at an earlier stage still count toward the source-image total.
+
+\begin{table}[!htbp]
+\centering
+\caption{Projected metamorphic pipeline outcomes}
+\label{tab:projected-pipeline}
+\small
+\begin{tabularx}{\textwidth}{@{}Xrr@{}}
+\toprule Pipeline outcome & Count & Share of source images \\
+\midrule
+\projectionrows
+\bottomrule
+\end{tabularx}
+\end{table}
+
+In this projection, 140 of 200 source images reach MR selection. Mask preparation accounts for the largest drop after selection, with 80 selected cases stopped for review. Of the 60 generated follow-ups, 20 pass validation, 20 fail manipulation verification, and 20 remain under review because the verifier response is invalid. The 20 pairs reaching YOLO represent 10\% of the source images and one third of the generated follow-ups.
+
+\section{Original and follow-up comparison}
+The paired evaluation checks whether the detector behaves as required by the selected MR. Each pair shares the source identifier, checkpoint, class mapping and inference settings. An original-versus-follow-up accuracy comparison uses the same eligible pairs on both sides.
+
+The projection sends 20 pairs to YOLO. If all 20 lack independently reviewed follow-up annotations, the detector stage returns 20 inconclusive judgments, with zero satisfied and zero violated judgments. The denominator for the violation rate is the number of conclusive pairs, so the rate is undefined in this scenario.
+
+\section{Runtime and failure analysis}
+The projected sequential runtime for the 200-image campaign is \projectionruntime. The projection includes retry and host-memory recovery overhead. Actual wall time depends on the operations selected and the frequency of retry and recovery events. The Ubuntu GPU campaign timing is tracked separately from the Colab CPU baseline in Section~\ref{sec:conventional-baseline}. The campaign ledger and timed HTML report provide the run counts and timings for a measured comparison.
+
+Invalid or incomplete MR parameters can exhaust proposal retries. Mask preparation can stop an edit when it cannot identify a reliable target or placement region. Manipulation verification can reject a follow-up when the requested change is absent or an unrelated object has moved. These exclusions can change which operations and classes reach YOLO. Operation-level reporting records the number of scored pairs and violations for each operation with eligible evidence.
 
 \ifillustrativeresults
 \section{Evaluation worksheets}

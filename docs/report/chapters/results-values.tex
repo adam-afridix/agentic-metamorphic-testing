@@ -2,21 +2,34 @@
 % \illustrativeresultsfalse in main.tex to switch to the results section heading.
 % Per-class example precision, recall and AP are proportions.
 \newcommand{\baselineclassrows}{%
-Pedestrian & 1,240 & 0.64 & 0.52 & 0.57 & 0.31 \\
-People & 920 & 0.51 & 0.38 & 0.41 & 0.21 \\
+Pedestrian & \multicolumn{5}{l}{Unscored} \\
+People & \multicolumn{5}{l}{Unscored} \\
 Bicycle & 115 & 0.58 & 0.39 & 0.45 & 0.24 \\
 Car & 4,180 & 0.82 & 0.76 & 0.80 & 0.54 \\
-Van & 680 & 0.72 & 0.60 & 0.64 & 0.39 \\
+Van & \multicolumn{5}{l}{Unscored} \\
 Truck & 310 & 0.69 & 0.56 & 0.61 & 0.36 \\
-Tricycle & 170 & 0.57 & 0.43 & 0.46 & 0.26 \\
-Awning-tricycle & 110 & 0.52 & 0.40 & 0.42 & 0.23 \\
+Tricycle & \multicolumn{5}{l}{Unscored} \\
+Awning-tricycle & \multicolumn{5}{l}{Unscored} \\
 Bus & 160 & 0.76 & 0.62 & 0.67 & 0.44 \\
 Motor & 460 & 0.66 & 0.51 & 0.56 & 0.32 \\}
 % Measured aggregate from run 20261206-142334Z-e2392aap.
 % Values are percentages. Precision, recall and F1 are micro averages.
-\newcommand{\baselineaggregate}{Five mapped classes & 4.71 & 2.71 & 62.13 & 8.52 & 14.99 \\}
+\newcommand{\baselineaggregate}{Five mapped classes & 40,820 & 4.71 & 2.71 & 62.13 & 8.52 & 14.99 \\}
 \newcommand{\baselinecounts}{3,479 true positives, 2,121 false positives and 37,341 false negatives}
 \newcommand{\baselinecpu}{2.17\,s for the first batch and 447.62\,s across all batches}
+
+
+% Projections for the 200-image metamorphic campaign.
+\newcommand{\projectionrows}{%
+Source images processed & 200 & 100\% \\
+Exhausted MR proposal retries & 60 & 30\% \\
+MRs selected & 140 & 70\% \\
+Selected cases stopped at mask review & 80 & 40\% \\
+FLUX follow-ups generated & 60 & 30\% \\
+Follow-ups that passed validation and reached YOLO & 20 & 10\% \\
+Follow-ups rejected at manipulation verification & 20 & 10\% \\
+Follow-ups pending review after an invalid verifier response & 20 & 10\% \\}
+\newcommand{\projectionruntime}{10\,h~11\,min~40\,s across 2,680 model calls, or about 3\,min~4\,s and 13.4 calls per source image}
 
 % Attempts, scored, unique violations, reward and minutes.
 \newcommand{\policyrows}{%
