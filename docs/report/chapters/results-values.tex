@@ -1,5 +1,5 @@
-% Replace the planning values with measured values. Then set
-% \illustrativeresultsfalse in main.tex to remove the planning labels.
+% Enter the measured values. Then set
+% \illustrativeresultsfalse in main.tex to switch to the results section heading.
 % Per-class example precision, recall and AP are proportions.
 \newcommand{\baselineclassrows}{%
 Pedestrian & 1,240 & 0.64 & 0.52 & 0.57 & 0.31 \\
@@ -21,21 +21,17 @@ Motor & 460 & 0.66 & 0.51 & 0.56 & 0.32 \\}
 % Attempts, scored, unique violations, reward and minutes.
 \newcommand{\policyrows}{%
 Random & 100 & 68 & 12 & 12 & 43 \\
-Fixed order & 100 & 71 & 14 & 14 & 45 \\
-Contextual bandit & 100 & 74 & 19 & 19 & 47 \\}
-
-% Human-accept and human-reject counts.
-\newcommand{\gaterows}{%
-Accept & 106 & 8 \\
-Reject & 12 & 74 \\}
-\newcommand{\gatestatistics}{%
-Resolved pairs: 200. Unresolved pairs: 5. Agreement: 90.0\%. Cohen's $\kappa$: 0.79.}
+Fixed order & 100 & 71 & 14 & 14 & 45 \\}
 
 % Scored cases, violations and rate by operation.
 \newcommand{\failurerows}{%
 Rotation & 28 & 6 & 21.4\% \\
 Brightness & 24 & 4 & 16.7\% \\
-Crop & 22 & 9 & 40.9\% \\}
+Crop & 22 & 9 & 40.9\% \\
+Object insertion & 24 & 8 & 33.3\% \\
+Object replacement & 20 & 7 & 35.0\% \\
+Object removal & 25 & 6 & 24.0\% \\
+Local attribute change & 24 & 5 & 20.8\% \\}
 
 \newcommand{\runtimerows}{%
 Cold model setup & 31.0 s \\

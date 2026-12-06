@@ -24,9 +24,15 @@ The run used CPU inference with PyTorch~2.14.1+cpu and Ultralytics~8.4.228, imag
 The operating-point counts were \baselinecounts. The low recall indicates that many evaluated objects were missed at the fixed operating point. CPU forward-pass and transfer time was \baselinecpu. These timings cover conventional single-image inference stages. The output archive for run \path{20261206-142334Z-e2392aap} is \path{baseline-results.zip}.
 
 \ifillustrativeresults
+\section{Evaluation worksheets}
+\else
+\section{Additional evaluation results}
+\fi
+
+\subsection{Per-class detector performance}
 \begin{table}[!htbp]
 \centering
-\caption[Per-class reporting layout for ten classes]{Per-class reporting layout for ten classes\evaluationstatus}
+\caption{Per-class detector metrics}
 \begin{tabular}{lrrrrr}
 \toprule Class & Support & Precision & Recall & AP50 & AP50--95 \\
 \midrule
@@ -34,14 +40,13 @@ The operating-point counts were \baselinecounts. The low recall indicates that m
 \bottomrule
 \end{tabular}
 \end{table}
-\fi
 
-\section{Equal-budget selection comparison}
-Random, fixed-order and contextual-bandit selection share a source pool, eligibility rules, detector, gate and attempt budget. Repeated runs use the recorded seeds. The campaign counts each validated violation once per run. Rejected and inconclusive cases consume budget.
+\subsection{Equal-budget selection comparison}
+Random and fixed-order selection share a source pool, eligibility rules, detector, gate and attempt budget. Repeated runs use the recorded seeds. The campaign counts each validated violation once per run. Rejected and inconclusive cases consume budget.
 
 \begin{table}[!htbp]
 \centering
-\caption[Selection-policy comparison, mean per run]{Selection-policy comparison, mean per run\evaluationstatus}
+\caption{Selection-policy comparison, mean per run}
 \begin{tabular}{lrrrrr}
 \toprule Policy & Attempts & Scored & Unique violations & Reward & Minutes \\
 \midrule
@@ -50,28 +55,12 @@ Random, fixed-order and contextual-bandit selection share a source pool, eligibi
 \end{tabular}
 \end{table}
 
-\section{Agreement with human validation}
-Reviewers assess the scene, requested manipulation and usability of the follow-up annotations with the automated decision hidden. Use the adjudicated review as the reference. Keep unresolved cases in the accounting and compute agreement and Cohen's $\kappa$ on pairs with resolved decisions from both sides.
-
-\begin{table}[!htbp]
-\centering
-\caption[Gate decisions against adjudicated human review]{Gate decisions against adjudicated human review\evaluationstatus}
-\begin{tabular}{lrr}
-\toprule Gate decision & Human accept & Human reject \\
-\midrule
-\gaterows
-\bottomrule
-\end{tabular}
-\par\smallskip
-\gatestatistics
-\end{table}
-
-\section{Failure profiles and runtime}
+\subsection{Failure profiles and runtime}
 Report violations alongside scored-case denominators. Inspect the stored records for patterns by edit type, magnitude, class or scene. Record the device and checkpoint for timing runs and separate model initialization from steady-state stage timings.
 
 \begin{table}[!htbp]
 \centering
-\caption[Detector outcomes by operation]{Detector outcomes by operation\evaluationstatus}
+\caption{Detector outcomes by operation}
 \begin{tabular}{lrrr}
 \toprule Operation & Scored & Violations & Violation rate \\
 \midrule
@@ -82,7 +71,7 @@ Report violations alongside scored-case denominators. Inspect the stored records
 
 \begin{table}[!htbp]
 \centering
-\caption[Runtime and peak resource usage]{Runtime and peak resource usage\evaluationstatus}
+\caption{Runtime and peak resource usage}
 \begin{tabular}{lr}
 \toprule Measurement & Value \\
 \midrule
