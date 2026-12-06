@@ -1,5 +1,7 @@
 # Implementation status at abae631
 
+> Version 2.0 audit record. For the updated report and result replacement instructions, see the [version 2.1 handover](REPORT_UPDATE_GUIDE.md).
+
 Historical baseline **39923ad** is the revision identified in the mid-report. The current working branch is **main2** at **abae631**. Commit **f98162e** removes the legacy implementation. Historical automated results and interfaces cannot be inherited as current evidence. Sources below are relative to the repository root.
 
 | Module | Mid-report | Current status and integration | Source and verification | Remaining stage and priority |

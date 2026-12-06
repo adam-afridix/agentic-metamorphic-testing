@@ -50,12 +50,12 @@
 \setlength{\headheight}{14pt}
 \addtolength{\topmargin}{-2pt}
 
-% Marks project-specific information that the team still has to confirm.
-\newif\ifreportdraft
-\reportdrafttrue % Switch to \reportdraftfalse after closing the tracked items.
-\newcommand{\todo}[1]{\ifreportdraft\textcolor{red}{[#1]}\fi}
-\newcommand{\reporttodo}[2]{\ifreportdraft\par\smallskip\noindent
-  \textcolor{red!70!black}{\textbf{#1} --- #2}\par\smallskip\fi}
+% Remove the sample notices after replacing all illustrative values.
+\newif\ifillustrativeresults
+\illustrativeresultstrue
+\newcommand{\samplecaption}{\ifillustrativeresults\textbf{Sample values.}\ \fi}
+\input{chapters/results-values}
+\newcommand{\reportversion}{2.1}
 
 % Information about the Thesis 
 % -----------------------------------------------------------------------------
@@ -111,9 +111,13 @@
 \input{chapters/04_abstract}
 \input{chapters/05_acknowledgments}
 \input{chapters/06_executive_summary}
+\cleardoublepage
 \tableofcontents
+\clearpage
 \listoffigures
+\clearpage
 \listoftables
+\clearpage
 \input{chapters/07_abbreviations}
 
 \cleardoublepage
@@ -143,4 +147,3 @@
 \bibliographystyle{IEEEtran}
 \bibliography{references/references}
 \end{document}
-

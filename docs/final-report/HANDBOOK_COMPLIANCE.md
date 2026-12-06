@@ -1,5 +1,7 @@
 # FYP-1 handbook compliance
 
+> Version 2.0 audit record. For the updated report and result replacement instructions, see the [version 2.1 handover](REPORT_UPDATE_GUIDE.md).
+
 Source is the [BS FYP Handbook 2026 draft](../report/BS-FYP-Handbook-2026_DRAFT.pdf) supplied with the workspace. References below use printed pages. Confirm any superseding departmental instructions with the coordinator. Status describes evidence coverage, not a predicted mark.
 
 | Handbook provision | Weight | Evidence and status | Required completion |

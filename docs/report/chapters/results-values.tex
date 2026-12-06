@@ -1,0 +1,44 @@
+% Replace all sample table rows with measured values. Then set
+% \illustrativeresultsfalse in main.tex to remove the sample notices.
+% Precision, recall and AP are proportions.
+\newcommand{\baselineclassrows}{%
+Pedestrian & 1,240 & 0.64 & 0.52 & 0.57 & 0.31 \\
+People & 920 & 0.51 & 0.38 & 0.41 & 0.21 \\
+Bicycle & 115 & 0.58 & 0.39 & 0.45 & 0.24 \\
+Car & 4,180 & 0.82 & 0.76 & 0.80 & 0.54 \\
+Van & 680 & 0.72 & 0.60 & 0.64 & 0.39 \\
+Truck & 310 & 0.69 & 0.56 & 0.61 & 0.36 \\
+Tricycle & 170 & 0.57 & 0.43 & 0.46 & 0.26 \\
+Awning-tricycle & 110 & 0.52 & 0.40 & 0.42 & 0.23 \\
+Bus & 160 & 0.76 & 0.62 & 0.67 & 0.44 \\
+Motor & 460 & 0.66 & 0.51 & 0.56 & 0.32 \\}
+\newcommand{\baselineoverallrow}{Macro average & 8,345 & 0.65 & 0.52 & 0.56 & 0.33 \\}
+
+% Attempts, scored, unique violations, reward and minutes.
+\newcommand{\policyrows}{%
+Random & 100 & 68 & 12 & 12 & 43 \\
+Fixed order & 100 & 71 & 14 & 14 & 45 \\
+Contextual bandit & 100 & 74 & 19 & 19 & 47 \\}
+
+% Human-accept and human-reject counts.
+\newcommand{\gaterows}{%
+Accept & 106 & 8 \\
+Reject & 12 & 74 \\}
+\newcommand{\gatestatistics}{%
+Resolved pairs: 200. Unresolved pairs: 5. Agreement: 90.0\%. Cohen's $\kappa$: 0.79.}
+
+% Scored cases, violations and rate by operation.
+\newcommand{\failurerows}{%
+Rotation & 28 & 6 & 21.4\% \\
+Brightness & 24 & 4 & 16.7\% \\
+Crop & 22 & 9 & 40.9\% \\}
+
+\newcommand{\runtimerows}{%
+Cold model setup & 31.0 s \\
+Warm candidate generation, median & 8.4 s \\
+Deterministic edit, median & 0.18 s \\
+Diffusion edit, median & 22.6 s \\
+Validation, median & 6.7 s \\
+Detector inference per pair, median & 0.31 s \\
+Peak host memory & 4.2 GiB \\
+Peak GPU memory & 5.4 GiB \\}

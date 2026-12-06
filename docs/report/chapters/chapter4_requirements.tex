@@ -327,41 +327,27 @@ NFR-S1, O1 & All & --- & SC7, AC-8 & Local Ollama only \\NFR-O2 & M3, M9 & --- &
 \end{tabularx}
 \end{table}
 
-\section{Current implementation traceability}
+\section{Final implementation traceability}
 \label{sec:current-traceability}
 \small
-\begin{longtable}{@{}p{.18\textwidth}p{.21\textwidth}p{.53\textwidth}@{}}
-\toprule Requirement & Current state & Verification and remaining work \\ \midrule
+\begin{longtable}{@{}p{.19\textwidth}p{.20\textwidth}p{.53\textwidth}@{}}
+\toprule Requirements & Scope & Implementation and evidence \\ \midrule
 \endhead
-FR-M1-01--03 & Partial, I2 & VisDrone loader and image-label fixtures support preparation. Verify ontology and ignored-region handling for a detector campaign (TC-M1-01/02, SC6). \\
-FR-M1-04; UC-10 & Blocked, I4 & Target dataset and permitted environment access remain dependencies (SC7). \\
-FR-M2-01--07 & Historical or pending & Historical detector adapter at \texttt{39923ad}. Current scripts have no registry or MUT invocation (TC-M2-01/03/04, AC-9). \\
-FR-M3-01--03 & Pending, I2 & Register detector and evaluate the agreed split (TC-M3-01, AC-1). \\
-FR-M4-01--02 & Partial, I2 & Structured scene plus mask implementation. Verify live scene and mask quality on known instances. \\
-FR-M5-01--04 & Partial, I2 & Candidate schemas, reference retrieval and recorded input-contract failures. Confirm representative MR coverage (TC-M5-01/02/03, SC1). \\
-FR-M6-01--03 & Partial, I2 & Per-image judge only in current flow. Restore comparable random, fixed-order and learned policies with real observations (TC-M6-01, AC-5). \\
-FR-M7-01--03 & Partial, I2 & Code suite checks box alignment and limits. Diffusion routes covered by doubles. Verify real checkpoints and derived labels (TC-M7-01, AC-2). \\
-FR-M8-01--05 & Partial, I2/I3 & Candidate validation and scenario comparator. Human calibration, edit success and label validity remain open (AC-3/6). \\
-FR-M9-01--04; UC-11 & Historical or pending & Restore detector execution, verdicts and cross-model comparisons (TC-M9-01, AC-4, SC8). \\
-FR-M10-01--02 & Partial, I2 & Browser workspace displays stage records. Historical HTML reports at baseline (TC-15); current failure profiles pending. \\
-FR-M11-01--02 & Partial, I2 & File reuse verified; shared campaign memory, detector records and reward handoff pending (TC-M11-01/02, AC-8). \\
-FR-M12-01--02 & Planned, I3/I4 & Verified labels and grouped held-out split required (AC-7). \\
-NFR-S1/O1/O2 & Partial & Loopback local runtime is documented. Offline deployment and per-class report evidence remain open. \\
+FR-M1-01--03 & FYP-1 & VisDrone source and annotation loading, geometry fixtures and class mapping (TC-M1-01/02, SC6). \\
+FR-M1-04, UC-10 & FYP-2 & Sponsor data adapter and offline access (SC7). \\
+FR-M2-01--07 & Both & Local reference-detector inference and mapped classes in FYP-1. Registry extension and additional adapters in FYP-2 (TC-M2-01/03/04, AC-9). \\
+FR-M3-01--03 & FYP-1 & Conventional VisDrone baseline and per-class support (TC-M3-01, AC-1). \\
+FR-M4-01--02 & FYP-1 & Structured scenes and target masks for context and edits. \\
+FR-M5-01--04 & FYP-1 & Reference retrieval, generation retries and operation-specific schema checks (TC-M5-01/02/03, SC1). \\
+FR-M6-01--03 & FYP-1 & Per-image CLI judge and separate equal-budget comparison of selection policies (TC-M6-01, AC-5). \\
+FR-M7-01--03 & Both & Deterministic edits, label geometry and diffusion routes. Broader verified operation coverage in FYP-2 (TC-M7-01, AC-2). \\
+FR-M8-01--05 & Both & Gate checks, annotation review and human agreement evaluation. Automated repair in FYP-2 (AC-3/6). \\
+FR-M9-01--04, UC-11 & Both & Pair outcomes and prediction evidence in FYP-1. Cross-model profiles in FYP-2 (TC-M9-01, AC-4/9, SC8). \\
+FR-M10-01--02 & FYP-1 & Workspace, JSONL evidence, HTML traces and experimental summaries (TC-15). \\
+FR-M11-01--02 & FYP-1 & SQLite attempt history and reusable saved stage artifacts (TC-M11-01/02). \\
+FR-M12-01--02 & FYP-2 & Source-grouped training and held-out evaluation (AC-7). \\
 \bottomrule
 \end{longtable}
 \normalsize
 
-\subsection{Current use-case and acceptance coverage}
-UC-01 is partial for dataset setup and pending for MUT registration. UC-02 is partial for preparation options. UC-03 and UC-04 require detector evaluation and scored execution. UC-05 has reviewable image and scenario artifacts; reviewer decisions and repair remain open. UC-06 has no current detector failure profiles. UC-07 records stage artifacts; detector-based export is pending. UC-08 requires equivalent policies and budgets. UC-09--UC-11 retain their later-phase dependencies and approved conditions. AC-2 has targeted geometry evidence; AC-1 and AC-3--AC-9 still require their full acceptance evidence. The code suite exercises output limits, restart recovery and path portability, while quantitative performance (NFR-P1), fault recovery on the evaluator runtime (NFR-R1) and evaluator usability (NFR-U1) are only partially evidenced or pending.
-
-\subsection{Non-functional evidence by group}
-\begin{tabularx}{\textwidth}{p{.26\textwidth}X}
-\toprule Requirements & Current evidence and missing check \\
-\midrule
-NFR-R1--R3 & Partial resume and invalid-input coverage. Verify controlled interruption and repeatability on scored campaigns and human MR validity. \\
-NFR-U1--U3 & CLI and viewer operate for preparation. Evaluator usability, violation inspection and class-name reports still need evidence. \\
-NFR-P1--P3 & Separate edit stages and persisted outputs support partial evidence. Measure reference workload, separate stage budgets and peak memory. \\
-NFR-S1--S4 & Loopback architecture supports local operation. Verify no external transfer in the deployment environment, secret handling, synthetic provenance and export approvals. \\
-NFR-O1--O4 & Relative paths and cache checks are verified. Offline install, per-class results, prediction-schema compatibility and registry extension remain pending. \\
-\bottomrule
-\end{tabularx}
+Chapter~\ref{ch:testing} links regression and acceptance checks to the public reference workflow. Chapter~\ref{ch:experiments} defines the baseline, policy and human agreement evidence. The local loopback architecture, portable paths, validated input and stale-artifact checks support reproducibility, data handling and recovery. The runtime table records resource evidence. The offline deployment and multi-model acceptance cases follow the FYP-2 scope.

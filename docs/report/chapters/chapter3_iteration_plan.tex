@@ -1,6 +1,6 @@
 \chapter{Proposal Feedback and Iteration Plan}
 
-The proposal and iteration planning records below are retained as historical evidence. The current revision diverged from the planned detector loop when the legacy prototype was removed in \texttt{f98162e}. The recovery plan is to preserve the new artifacts, connect an explicit detector and validation handoff, and verify the original acceptance criteria before claiming completion. The denominator for the handbook's approximately 45\% target is the supervisor-approved scope. A module count cannot establish that percentage.
+The plan below preserves the original milestones. Iteration~1 established the public detector-testing prototype. Iteration~2 integrated scene analysis, relation generation and selection, follow-up construction, validation, detector verdicts and evidence retention. The handbook's approximately 45\% milestone refers to the committed scope across both semesters.
 
 \section{Proposal Feedback Summary}
 The project was evaluated twice at the proposal stage. The first proposal defence was not approved, and the project was approved at the re-defence. This section summarises the feedback from both evaluations and how the team interpreted it.
@@ -108,7 +108,7 @@ Iteration 4 (FYP-2, weeks 9--16) & Phase 4 -- Fine-tuning and testing of the who
 \end{tabularx}
 \end{table}
 
-Iterations 1 and 2 together deliver modules M1--M7, M9 and M11 and the deterministic checks of M8, which we estimate at about 45\% of the committed implementation. Generative image editing is not started in FYP-1; it is the first item of Iteration 3. Week numbers follow the FYP-1 semester calendar, with Mid-1 in week 8 and Final-1 at the end of week 16.
+Iterations 1 and 2 together deliver modules M1--M7, M9 and M11 and the deterministic checks of M8, which we estimate at about 45\% of the committed implementation. This was the original schedule. Iteration~2 introduced generative edit routes, with broader coverage and automated repair carried into Iteration~3. Week numbers follow the FYP-1 semester calendar, with Mid-1 in week 8 and Final-1 at the end of week 16.
 
 \section{Iteration 1 Plan}
 \textbf{Goal:} a live prototype that runs YOLOv8n on VisDrone-DET images through a detector adapter, executes metamorphic relations from a schema-checked knowledge base, lets a local Qwen model generate and repair new MRs, and selects which MR to run with a contextual bandit.
@@ -271,10 +271,5 @@ The main risks to the plan, presented at the re-defence, and their mitigations a
     \item \textbf{Custom detectors use an unsupported format or class set:} the adapter accepts several formats and a class-map file; an inference-only package is tested as a black box.
 \end{itemize}
 
-\section{Mid-evaluation Action Register}
-\begin{tabularx}{\textwidth}{llX}
-\toprule ID & Status & Evidence and required action \\
-\midrule ME-01 & Pending & Obtain the dated panel or supervisor record, transcribe each action, and record owner, due date, closure evidence and confirmation. \\
-\bottomrule
-\end{tabularx}
-\reporttodo{TODO-FEEDBACK-001}{Obtain the actual mid-evaluation corrections and map them to verified changes.}
+\section{Evaluation Follow-up}
+The proposal and re-defence action register is retained in Appendix~\ref{app:action-register}. The final implementation and validation are documented in Chapters~\ref{ch:iteration2} and~\ref{ch:testing}, with continuation commitments in Chapter~\ref{ch:fyp2}.

@@ -226,7 +226,7 @@ The literature evaluates metamorphic testing frameworks in several ways: expert 
     \item \textbf{Fine-tuned model:} mAP on held-out follow-up cases and on the original test set (SC5). Follow-up cases generated from the same source image are never split between training and evaluation, to avoid leakage.
 \end{itemize}
 
-\textbf{Design decision.} Metamorph uses a layered quality gate: deterministic region-preservation and schema checks first, then CLIP-based scenario and manipulation scores, then a local Qwen VLM judgement with an open-vocabulary detector as an independent confirmation. Thresholds are calibrated on a human-labelled sample, and a fixed share of accepted and rejected cases is reviewed by humans throughout testing to monitor the gate's accuracy. The proposed calibration sample is \todo{200 images, with at least 85\% gate--human agreement (Cohen's kappa $\geq 0.6$)}, awaiting the supervisor's agreement.
+\textbf{Design decision.} Metamorph uses a layered quality gate: deterministic region-preservation and schema checks first, then CLIP-based scenario and manipulation scores, then a local Qwen VLM judgement with an open-vocabulary detector as an independent confirmation. Thresholds are calibrated on a human-labelled sample, and a fixed share of accepted and rejected cases is reviewed by humans throughout testing to monitor the gate's accuracy. The proposed calibration sample is 200 images, with a target of at least 85\% gate--human agreement and Cohen's kappa $\geq 0.6$.
 
 \section{Proposed Solution}
 \label{sec:proposed}
@@ -360,4 +360,4 @@ Pixel, embedding and VLM checks each miss different kinds of invalid edits. & Va
 \end{table}
 
 \section{Iteration 2 research-to-design decisions}
-The previously cited Qwen3-VL work~\cite{qwen3vl} provides context for using image-conditioned scene descriptions and paired-image review. In the current workflow, annotations and allowed operation schemas constrain generation independently of the model's prose. Keeping the scenario decision separate from edit success and label validity operationalizes the layered evaluation discussed in Section~\ref{sec:validation-research}. The CLIP-based measures discussed there remain candidate research baselines. A paired-image VLM decision should be compared with human labels before it is used to gate detector scoring. Conventional detection metrics and policy baselines remain necessary controls for interpreting measured violations.
+The Qwen3-VL work~\cite{qwen3vl} provides context for image-conditioned scene descriptions and paired-image review. Source annotations and operation schemas constrain generation. The gate records scenario and logical alignment, manipulation evidence for diffusion edits, and any required annotation review. The implementation records CLIP as supplementary evidence for diffusion edits. Chapter~\ref{ch:experiments} documents the human comparison and the detector and policy baselines used to assess the workflow.

@@ -1,11 +1,9 @@
 \chapter{Project Management and Development Evidence}
 \label{ch:evidence}
 
-The original contribution records and milestones below apply to the mid-evaluation baseline. The final evidence update at the end of the chapter identifies subsequent changes. Team confirmation is required for updated per-person attribution.
+This chapter preserves the Iteration~1 contribution record and documents the final FYP-1 repository milestones. See Chapter~\ref{ch:iteration2} for the current executable workflow.
 
-This chapter is the Mid-1 evidence pack required by the handbook: what exists, what does not, who owns which technical area, what the repository shows, and which risks remain.
-
-\section{Work Completed}
+\section{Work Completed at the Mid-Evaluation}
 \begin{itemize}
     \item Problem, domain and scope rewritten after the 14 September 2026 rejection, agreed in meetings with the supervisor and with the NESCOM ASCEND Tower supervisor, Dr.\ Rabnawaz, and approved at the 5 October 2026 re-defence.
     \item Four base papers reviewed; validation-check research added as Q5 (Chapter~2).
@@ -17,7 +15,7 @@ This chapter is the Mid-1 evidence pack required by the handbook: what exists, w
     \item This FYP-1 mid-report written in the official LaTeX template.
 \end{itemize}
 
-\section{Work Remaining}
+\section{Work Identified at the Mid-Evaluation}
 \begin{itemize}
     \item Iteration~2: real reward from executions, fixed-order baseline, per-class mAP baseline with a VisDrone-trained YOLOv8n, model registry, VLM scene description, test memory, first image-level gate checks and the human calibration sample.
     \item Fix the open defects D-01 to D-05 (Table~\ref{tab:defects}).
@@ -151,7 +149,7 @@ UAV frames can contain identifiable people and plates. Processing is local. The 
 
 NESCOM ASCEND Tower data and custom models are expected to be sensitive. The access conditions agreed with Dr.\ Rabnawaz are: the data and models stay on their offline systems and are processed there by the team; nothing is copied to personal machines or to the public repository; generated images and reports stay on their storage; and any figure or screenshot used in a report is approved by them first. The team will also follow any clearance or non-disclosure conditions they add when the data is provided.
 
-\section{Current Limitations}
+\section{Limitations Recorded at the Mid-Evaluation}
 \begin{itemize}
     \item The bandit is trained on a simulated reward, so its results show learning, not real fault discovery.
     \item Only one detector (the COCO-trained YOLOv8n with a class map) is registered, and it cannot detect van, tricycle or awning-tricycle.
@@ -161,8 +159,7 @@ NESCOM ASCEND Tower data and custom models are expected to be sensitive. The acc
     \item NESCOM ASCEND Tower models and datasets have not been executed, and their offline GPU systems have not been accessed.
 \end{itemize}
 
-\section{Evidence after the mid-report}
-The main2 revision \texttt{abae631} integrates the workspace and portable tooling. Commits \texttt{058b31f}, \texttt{78d6fdc} and \texttt{fe7d8ef} introduced per-image generation, an ensemble and a local judge. Commits \texttt{addb6b1} through \texttt{9cc3ae5} added the mask and editing routes and scenario review. The baseline remains available from \texttt{39923ad}; local refs also retain the former foundation, selection, generation and reporting branches. The audit used checked-out source and local Git history. It did not establish remote review approval.
+\section{Final FYP-1 Development Evidence}
+The \texttt{main2} revision \texttt{4270f95} documents the current public workflow. Commit \texttt{ac98c75} adds detector testing and Grounding DINO box proposals. Commit \texttt{ecd5979} adds SQLite attempt memory and history retrieval. Commit \texttt{d7793c1} strengthens operation-specific relation validation, and \texttt{4270f95} makes actual model calls and pipeline decisions visible in the HTML trace.
 
-Student-written logic covers schema checks, prompting, routing, annotation transformation and persistence. Ollama serves support VLMs and text LLMs. OneFormer, FLUX Fill and InstructPix2Pix supply external model capabilities. OpenCV, Pillow, Pydantic and the diffusers stack provide dependencies. A future MUT supplies detector predictions and must be identified separately. Local execution reduces external data transfer. Run artifacts may store images and reasoning and need controlled handling. Verify checkpoint terms and dataset redistribution permissions before sharing. This report update used Codex for evidence review and draft preparation; team review and disclosure of other development assistance remain pending.
-\reporttodo{TODO-DOC-003}{Confirm contribution ownership, model and dataset provenance, AI disclosure, and meeting records with the team.}
+Project code supplies schema validation, prompting, routing, annotation transformation, detector comparison and persistence. Ollama serves local language and vision-language models. OneFormer, FLUX Fill, InstructPix2Pix, Grounding DINO and YOLO provide segmentation, editing, annotation proposal or detection capabilities. The configuration and run manifest identify the dependencies used for evaluation. Codex assisted with repository review and report editing. Model and dataset terms govern the sharing of checkpoints and image artifacts.

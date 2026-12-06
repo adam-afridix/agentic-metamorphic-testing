@@ -298,25 +298,27 @@ Independent of the loop: decode each source image, run the adapter, match predic
 \subsection*{Deployment view}
 The deployment of the framework on the NESCOM ASCEND Tower offline GPU systems is shown in Figure~\ref{fig:deployment} in Chapter~\ref{ch:fyp2}.
 
-\section{Current workflow and persistence}
+\section{Implemented workflow and persistence}
 \begin{figure}[!htbp]
 \centering
-\begin{tikzpicture}[node distance=6mm and 6mm]
+\begin{tikzpicture}[node distance=7mm and 7mm]
 \node[mmbox] (src) {VisDrone image\\and annotations};
-\node[mmbox,right=of src] (pool) {Scene analysis\\and candidate pool};
-\node[mmbox,right=of pool] (judge) {Qwen judge\\select or decline};
-\node[mmbox,below=of judge] (edit) {Route by edit type\\Code / FLUX / Instruct};
-\node[mmbox,left=of edit] (review) {Scenario alignment\\and review};
-\node[mmbox,left=of review] (ui) {JSONL and images\\Workspace UI};
+\node[mmbox,right=of src] (pool) {Scene analysis\\and MR candidates};
+\node[mmbox,right=of pool] (select) {Judge selects\\or declines};
+\node[mmbox,below=of select] (edit) {Deterministic or\\generative edit};
+\node[mmbox,left=of edit] (gate) {Validation and\\annotation review};
+\node[mmbox,left=of gate] (detector) {YOLO pair testing\\for approved pairs};
+\node[mmbox,below=of gate] (saved) {SQLite, JSONL and\\HTML trace};
 \draw[mmarr] (src)--(pool);
-\draw[mmarr] (pool)--(judge);
-\draw[mmarr] (judge)--(edit);
-\draw[mmarr] (edit)--(review);
-\draw[mmarr] (review)--(ui);
+\draw[mmarr] (pool)--(select);
+\draw[mmarr] (select)--(edit);
+\draw[mmarr] (edit)--(gate);
+\draw[mmarr] (gate)--(detector);
+\draw[mmarr] (gate)--(saved);
+\draw[mmarr] (detector)|-(saved);
 \end{tikzpicture}
-\caption{Implemented preparation and review workflow.}
+\caption{Implemented FYP-1 testing workflow.}
 \label{fig:current-flow}
 \end{figure}
-The stage records join on source image ID and, after selection, MR ID and iteration. A candidate-pool digest binds the judge result to its input. Edit and review records bind reusable outputs to the relevant inputs and settings. Files and paths are checked before reuse. JSONL files let reruns resume by stage and let the workspace inspect partial results. This persistence has no shared detector-prediction or reward schema in the current branch. The design handoff to detector scoring must carry the source and follow-up dimensions, class mapping, transformed labels when available, validation decision, model identity and inference settings.
 
-\reporttodo{TODO-FIG-001}{Update the scored sequence and state diagrams after the detector and memory handoff are integrated.}
+Stage records join on source image, selected relation and iteration. Digests bind candidate pools, edits and validation to the inputs used to produce them. Rejected and unresolved pairs retain validation evidence. Approved pairs proceed to inference and store both prediction sets and the outcome. SQLite preserves previous attempts. JSONL and HTML records expose stage decisions and model calls.

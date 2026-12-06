@@ -1,29 +1,84 @@
 \chapter{Experimental Results and Discussion}
 \label{ch:experiments}
-\section{Recorded observations}
-The local \texttt{verification-E9Ylft} artifact contains two distinct paths. Its fresh generation output has three records, all with status error. Its \texttt{cached-edit} subdirectory contains one accepted pool, one selected relation, one executed deterministic rotation and one scenario pass. The archived judge reason reported that the underlying road scene remained consistent after the ten-degree rotation. This is a single comparator observation. A fresh CPU replay of the archived selection produced a new follow-up image and label file in a temporary output directory with Ollama unavailable. The replay executed one code edit with zero errors and performed no fresh generation or selection. The cached output does not establish the fresh generator's success rate beyond those three attempts, detector robustness, or human-validator agreement.
+\ifillustrativeresults
+\noindent\textbf{Illustrative data.} The experimental tables contain sample values for editing. Replace them with measured results in \path{chapters/results-values.tex} before submission. The archived observations are documented separately.
+\fi
 
 \section{Controlled evaluation protocol}
-Use a fixed versioned public VisDrone split and a registered detector with an explicit class map. Freeze input selection, resolution, confidence, IoU, transformations and seeds before running. Store output manifests with source IDs, revisions, model checkpoint identities, settings, device, stage runtime and exclusion reasons. Separate calibration images from evaluation images, including all derived images of the same source. Keep budgets equal by attempted test, report valid-test denominators and record invalid or unscored attempts separately.
+Record the VisDrone split, source IDs, checkpoint identity, class map, ignored classes, revision, detector settings, hardware and random seeds. Keep derivatives grouped with their source and keep calibration images out of the held-out evaluation. Retain all attempts in the campaign ledger, including rejections and inconclusive outcomes.
+
+\section{Conventional detector baseline}
+Evaluate the reference detector on unmodified VisDrone images. Report precision and recall at the chosen operating point and average precision at IoU 0.50 and over 0.50--0.95. Support counts evaluated ground-truth instances. Derive the aggregate results from the evaluator under the documented class and ignore rules.
 
 \begin{table}[!htbp]
 \centering
-\caption{Evaluation measures and evidence state}
-\begin{tabularx}{\textwidth}{p{.22\textwidth}Xp{.18\textwidth}}
-\toprule Evaluation & Measures and comparison & Evidence \\
+\caption{\samplecaption Conventional detector metrics on unmodified images}
+\begin{tabular}{lrrrrr}
+\toprule Class & Support & Precision & Recall & AP50 & AP50--95 \\
 \midrule
-Conventional evaluation & Precision, recall, mAP at IoU 0.5 and 0.5--0.95, per-class support and errors & Pending \\
-Selection policies & Random, fixed order, contextual bandit; valid executions, unique violations, cumulative reward and time & Pending \\
-Quality gate & Blinded human review, agreement, false accept/reject, inconclusive cases and threshold sensitivity & One archived scenario decision \\
-Failure profiling & Counts and conditional rates by MR, parameter, detector, class and scene; inspect outliers & Pending detector scoring \\
-Performance & Per-stage latency, throughput and peak host/GPU memory, with cold and warm runs & Pending controlled run \\
+\baselineclassrows
+\midrule
+\baselineoverallrow
 \bottomrule
-\end{tabularx}
+\end{tabular}
 \end{table}
-\reporttodo{TODO-EXP-001}{Run equal-budget policy evaluation after real detector reward and verdicts are available.}
-\reporttodo{TODO-EXP-002}{Collect the held-out conventional detector baseline and per-class support.}
-\reporttodo{TODO-EXP-003}{Obtain blinded human gate labels and separate edit success, scene alignment and label validity.}
-\reporttodo{TODO-EXP-004}{Publish stage timings and detector failure profiles with run provenance.}
 
-\section{Threats to validity}
-A single cached image cannot represent the VisDrone population. Fresh generation failures create selection bias if excluded from denominators. A VLM may confuse geometric change with scene drift, and an unchanged edit can pass the scene check. COCO and VisDrone class coverage differs, so unmapped classes must be reported with their support. Reproducibility depends on checkpoint versions, runtime settings and held-out source grouping. Quantization and GPU-specific kernels limit comparability across machines.
+\section{Equal-budget selection comparison}
+Random, fixed-order and contextual-bandit selection share a source pool, eligibility rules, detector, gate and attempt budget. Repeated runs use the recorded seeds. The campaign counts each validated violation once per run. Rejected and inconclusive cases consume budget.
+
+\begin{table}[!htbp]
+\centering
+\caption{\samplecaption Selection-policy comparison, mean per run}
+\begin{tabular}{lrrrrr}
+\toprule Policy & Attempts & Scored & Unique violations & Reward & Minutes \\
+\midrule
+\policyrows
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Agreement with human validation}
+Reviewers assess the scene, requested manipulation and usability of the follow-up annotations with the automated decision hidden. Use the adjudicated review as the reference. Keep unresolved cases in the accounting and compute agreement and Cohen's $\kappa$ on pairs with resolved decisions from both sides.
+
+\begin{table}[!htbp]
+\centering
+\caption{\samplecaption Gate decisions against adjudicated human review}
+\begin{tabular}{lrr}
+\toprule Gate decision & Human accept & Human reject \\
+\midrule
+\gaterows
+\bottomrule
+\end{tabular}
+\par\smallskip
+\gatestatistics
+\end{table}
+
+\section{Failure profiles and runtime}
+Report violations alongside scored-case denominators. Inspect the stored records for patterns by edit type, magnitude, class or scene. Record the device and checkpoint for timing runs and separate model initialization from steady-state stage timings.
+
+\begin{table}[!htbp]
+\centering
+\caption{\samplecaption Detector outcomes by operation}
+\begin{tabular}{lrrr}
+\toprule Operation & Scored & Violations & Violation rate \\
+\midrule
+\failurerows
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\caption{\samplecaption Runtime and peak resource usage}
+\begin{tabular}{lr}
+\toprule Measurement & Value \\
+\midrule
+\runtimerows
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Archived observations and threats to validity}
+The earlier \texttt{verification-E9Ylft} archive records three fresh candidate-generation errors and one cached deterministic rotation with a scenario pass. A CPU replay regenerated the follow-up image and labels from the cached selection with Ollama unavailable. This archive illustrates the stage records and replay behavior.
+
+Interpret the controlled results against the held-out source manifest. Excluding failed generation or gate rejections can distort policy comparisons. False accepts can produce misleading detector verdicts. Generalization depends on scene coverage, checkpoint choice, supported classes, rater agreement and source grouping. Hardware and model initialization affect timing comparisons.

@@ -1,16 +1,18 @@
 \chapter{User Manual and System Setup}
 \label{ch:manual}
 \section{Environment and assets}
-Run commands from the repository root. This project requires Python 3.10 or later (\path{pyproject.toml}). The workspace viewer uses the Python standard library. Model execution uses local Ollama and the selected runtimes documented in the README. The portable setup targets x86-64 Ubuntu or Ubuntu on WSL2 with a compatible NVIDIA driver for accelerated stages. No minimum VRAM was established by the audit. Use the checked-in loader configuration and approved VisDrone assets. Set \texttt{dataset\_root} in \texttt{config.yaml} to a tree containing the test-dev image and annotation directories. Keep checkpoint paths and Ollama tags consistent with the configuration. The portable setup may download dependencies and only belongs on a provisioned evaluator machine.
+Run from the repository root with Python 3.10 or later and the dependencies in \path{requirements.txt}. Follow the README for native or portable setup. The portable launcher targets x86-64 Linux or WSL2. Configure the local Ollama model tags, VisDrone test-dev image and annotation tree, relevant editor assets, and the detector checkpoint and class map in \path{config.yaml}.
 
-\section{Run and inspect a supported workflow}
+\section{Generate, validate and test a pair}
 \begin{verbatim}
-python3 scripts/serve_ui.py
 python main.py --help
-python main.py --select --execute-code --iteration 1 --limit 1
-python main.py --validate-scenario --iteration 1 --limit 1
+python main.py --select --execute-code --iteration 1 --limit 5
+python main.py --validate-all --test-detector --iteration 1 --limit 5
+python scripts/serve_ui.py
 \end{verbatim}
-Open \texttt{http://localhost:8765} after starting the viewer. The viewer reads existing runs and can launch supported jobs. The audit verified HTTP 200 for the home page and the local run index, which exposed three runs. The CLI emits candidate JSONL plus separate selection, edit and scenario logs. Use the same \texttt{--output} path when replaying a custom candidate file. Use \texttt{--segment --flux} for the FLUX route or \texttt{--instruct} for the whole-frame route, with prepared checkpoints and a compatible device. Routing requires a selected candidate of the appropriate edit type. The commands were checked against the CLI. Model-backed commands were not freshly run for this audit.
+Open \texttt{http://localhost:8765} to inspect workspace runs. Reuse the same iteration and output path for successive stages. Use \texttt{--segment --flux} for mask-based edits or \texttt{--instruct} for InstructPix2Pix with a compatible selected relation. Use \texttt{--propose-flux-boxes} to produce reviewable annotation proposals for validated FLUX edits.
 
-\section{Configuration and troubleshooting}
-\texttt{mr\_generation} in \texttt{config.yaml} holds generator strategy, judge and comparator tags, and per-editor options. Generator strategy chooses single model or ensemble. The current policy is the local judge. Conventional evaluation, detector registration, and selection-policy controls require the planned detector integration. Copy the relevant JSONL and referenced image files as a portable evidence bundle. Preserve matching config and revision and exclude raw protected images from shared exports. For missing model tags check the local Ollama host and tag list. For incomplete diffusion downloads inspect the missing checkpoint components reported before loading. Treat needs-review outputs as unresolved. Review fresh generation errors and candidate-schema violations before retrying. The historical README commands for \texttt{run\_select.py} and \texttt{run\_pipeline.py} refer to the baseline.
+\section{Inspect results and troubleshoot}
+Saved records identify the source, selected relation, follow-up, validation status and detector outcome. The detector record includes both prediction sets. Stale and unresolved validation records block detector execution. A passing generative pair with unresolved labels can still produce an inconclusive verdict. Add \texttt{--show-model-io} to save the HTML trace and model-call records. SQLite attempt history is stored beside the output and is controlled by \texttt{mr\_generation.memory.enabled}.
+
+If an asset is missing, verify the dataset tree, model tags or checkpoint path. Rerun \texttt{--validate-all} for a stale pair. Inspect the trace for invalid responses and retries. Preserve the revision, configuration and companion files for a reproducible run.

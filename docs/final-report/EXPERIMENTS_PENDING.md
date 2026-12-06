@@ -1,5 +1,7 @@
 # Experiments pending
 
+> Version 2.0 audit record. For the updated report and result replacement instructions, see the [version 2.1 handover](REPORT_UPDATE_GUIDE.md).
+
 Common inputs are an agreed public VisDrone split, versioned detector checkpoints and class maps, a frozen configuration and seed manifest, and the evaluator's device/runtime. Group derivatives with their source and keep calibration separate from the held-out comparison. No controlled detector campaign outputs were found. Planned filenames below describe evidence to generate and do not imply existing exporters.
 
 | ID and research question | Design, baseline and prerequisites | Command and expected evidence |

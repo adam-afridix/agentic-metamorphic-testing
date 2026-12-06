@@ -242,7 +242,7 @@
 		Computer and Emerging Sciences\\\@campuscity, Pakistan}}\par
 		\vspace{0.5cm}
 		\par{\fontsize{17}{17}\selectfont
-        \textbf{FYP-1 Final Report (Version 2.0)}\par
+        \textbf{FYP-1 Final Report (Version \reportversion)}\par
         \ifx\@degreeyear\@empty\else
             \textbf{\@degreemonth\ifx\@degreemonth\@empty\else, \fi\@degreeyear}\par
         \fi}
@@ -250,19 +250,5 @@
 	\end{center}
   	\null\vfill
 	\clearpage
-		
-
-
-	
-\tableofcontents
-		\clearpage
-\listoffigures
-		\clearpage
-\listoftables
-\pagenumbering{arabic}
-\setcounter{page}{0}	
-
-
-	
 \end{alwayssingle}
 }

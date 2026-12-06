@@ -1,5 +1,11 @@
 # FYP-1 Final Report progress
 
+## Version 2.1
+
+The current report source describes the FYP-1 workflow at `4270f95`. The experimental chapter contains visibly marked sample values, all editable in [results-values.tex](../report/chapters/results-values.tex). See the [results handover](REPORT_UPDATE_GUIDE.md) for replacement and build instructions. The submission date and student signatures are filled on the submission copy.
+
+## Version 2.0 audit record
+
 The Version 2.0 working draft documents the code at **abae631** and preserves the mid-report PDF and the historical Iteration 1 record at **39923ad**. The new branch provides local test-image preparation and review, with an integration gap for the approved scored detector campaign.
 
 - Drafted and ready for team review: Iteration 2 implementation, current workflow figure, current requirements traceability, testing evidence, user manual and conclusion.

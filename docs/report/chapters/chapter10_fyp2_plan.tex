@@ -1,63 +1,31 @@
 \chapter{FYP-2 Continuation Plan}
 \label{ch:fyp2}
 
-\section{FYP-1 recovery and FYP-2 entry criteria}
-Before final evaluation, restore the reference detector path, conventional baseline, real-reward campaign and first gate agreement evidence. Confirm a buildable demonstration on the evaluator machine, update the action register and reconcile the approved implementation denominator. These commitments remain FYP-1 unless a supervisor approves a scope revision. The original continuation plan below is retained as the agreed planning baseline. Current code includes standalone generative routes and preliminary scenario review, so Iteration~3 should integrate these with verified labels, repair and a detector scoring gate. Iteration~4 requires target-domain access and an offline rehearsal. Source-grouped splits, pinned manifests, side-by-side model results and a network-disabled replay define exit evidence. Target hardware, datasets and custom models require collaborator confirmation.
+\section{FYP-1 foundation}
+FYP-1 establishes a reference-detector workflow on public VisDrone imagery. The system records the steps from candidate generation and follow-up construction through validation and detector verdict. Campaign evaluation covers the conventional baseline, policy yield, human agreement and execution cost. Source grouping and pinned manifests support comparisons in the next phase.
 
-FYP-1 finishes the foundation and the MT core (Phases 1--2) on the public development domain. FYP-2 finishes the agentic generation and validation loop, adds further detectors, moves the framework to the NESCOM ASCEND Tower datasets and custom models, fine-tunes white-box models, and deploys everything on the collaborators' offline GPU systems (Phases 3--5). About 45\% of the committed implementation is planned to exist by FYP-1 Final.
-
-\section{Remaining Scope}
-Still inside the approved scope, and not completed in Iteration 1:
+\section{Remaining FYP-2 scope}
 \begin{itemize}
-    \item Conventional per-class mAP baseline with a VisDrone-trained YOLOv8n (M3).
-    \item VLM scene records and region masks (M4).
-    \item Real reward from executions and the fixed-order baseline (M6).
-    \item Shared test memory (M11).
-    \item Layered quality gate, repair and human calibration (M8).
-    \item Generative follow-ups in the product loop (M7 remainder).
-    \item Failure-profile reports, review UI and side-by-side model comparison (M9, M10).
-    \item Faster R-CNN and EF-DETR, and the NESCOM ASCEND Tower custom detectors, in the model registry (M2, O11). The NESCOM ASCEND Tower dataset has not been provided yet, so its adapter is written when the data arrives.
-    \item A dataset adapter, class ontology and re-parameterised MRs for that data, written once it is provided (M1, M5, O10).
-    \item Fine-tuning and leakage-safe comparison for models whose weights are available (M12, O9).
-    \item Offline deployment on the NESCOM ASCEND Tower GPU systems (O10).
+    \item Extend generative testing with repair, verified labels and broader operation coverage.
+    \item Integrate Faster R-CNN and EF-DETR and compare public detectors on a common VisDrone campaign.
+    \item Build source-grouped training and held-out comparison sets from validated detector failures.
+    \item Adapt the dataset loader, class ontology and relations for NESCOM ASCEND Tower once the data is available.
+    \item Evaluate sponsor detectors and demonstrate the system on the sponsor's offline GPU environment.
 \end{itemize}
-Still out of scope: certifying a model as safe, cloud APIs, video tracking evaluation, training a detector from scratch, and retraining inference-only models.
 
-\section{Remaining Modules and Features}
-\begin{table}[h]
+\section{Remaining iterations}
+\begin{table}[!htbp]
 \centering
-\caption{Remaining modules after Iteration 1}
+\caption{FYP-2 milestones and expected evidence}
 \label{tab:remaining}
-\small
-\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}X}
-\toprule
-\textbf{Module} & \textbf{Iteration} & \textbf{Feature still to build} \\
+\begin{tabularx}{\textwidth}{p{.23\textwidth}X}
+\toprule Iteration & Expected evidence \\
 \midrule
-M2, M3, M4, M6, M8, M10, M11 & Iteration 2 (FYP-1) & Registry, mAP baseline, VLM scene record, real reward and fixed order, first image-level gate checks, failure profile, test memory \\
-M7, M8, M12, M2 & Iteration 3 (FYP-2) & Generative editing, repair, fine-tune export, Faster R-CNN and EF-DETR \\
-M1, M2, M5, M10, deployment & Iteration 4 (FYP-2) & NESCOM ASCEND Tower adapter, custom detectors, MR re-parameterisation, model comparison, offline install \\
+Iteration 3 / FYP-2 Mid & Generative repair results, public detector comparison and grouped fine-tuning export. \\
+Iteration 4 / FYP-2 Final & Sponsor-domain evaluation, cross-model profiles, held-out fine-tuning comparison and offline deployment. \\
 \bottomrule
 \end{tabularx}
 \end{table}
-
-\section{Remaining Iterations}
-\begin{itemize}
-    \item \textbf{Iteration 2 / FYP-1 Final:} primary scenario end to end on the reference MUT; selection baselines measured; first gate-agreement number.
-    \item \textbf{Iteration 3 / FYP-2 Mid:} generative edits in the loop with repair; Faster R-CNN and EF-DETR registered and compared with YOLOv8n on VisDrone; start of fine-tuning.
-    \item \textbf{Iteration 4 / FYP-2 Final:} domain transition to NESCOM ASCEND Tower data and custom detectors; cross-model failure profiles; fine-tuning comparison (SC5) for white-box models; offline deployment and run on their GPU systems (SC7, SC8).
-\end{itemize}
-
-\section{Implementation Plan}
-Work stays behind the four contracts (I-PRED, I-REG, I-MR, I-MEM), so that members can work in parallel and new models and datasets can be added by configuration:
-\begin{enumerate}
-    \item Freeze the Iteration~1 schemas and do not break stored campaigns.
-    \item Add the real reward provider and the fixed-order policy behind the existing \texttt{RewardProvider} and \texttt{SelectionLoop} interfaces, and the VLM scene record next to the context features (Hanzlah).
-    \item Add gate stages as a list of functions that each return accept, reject or inconclusive (Saim).
-    \item Turn on generative M7 in the product loop only after the gate has a calibration sample.
-    \item Add an ONNX or TorchScript adapter and register Faster R-CNN and EF-DETR; run the same campaign on all three public models (Hanzlah).
-    \item When NESCOM ASCEND Tower data is available, write its dataset adapter and class ontology (Adam), re-parameterise MR preconditions and tolerances, and re-baseline each custom model on its own data before any metamorphic campaign.
-    \item Export violating cases with source-level grouping before any training run, only for white-box models (Saim, AC-7).
-\end{enumerate}
 
 \section{Testing and Validation Plan}
 \begin{itemize}

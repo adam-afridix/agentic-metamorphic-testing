@@ -163,7 +163,7 @@ D-05 & MR thresholds are untuned, so violations on YOLOv8n are frequent and not 
 
 A defect is a framework fault. A MUT violation is recorded in the run report and later in the failure profile, not here.
 
-\section{Current Validation Status}
+\section{Iteration 1 Validation Status}
 \begin{itemize}
     \item \textbf{Framework correctness:} 193 automated tests pass; the 7 data-dependent tests run where the data is installed.
     \item \textbf{Workflow feasibility:} the full chain, from Qwen MR generation to real YOLOv8n execution and selection, runs offline on the development machine.
@@ -172,7 +172,7 @@ A defect is a framework fault. A MUT violation is recorded in the run report and
     \item \textbf{Human agreement, real reward and fine-tuning:} protocols defined; experiments planned for Iteration~2 and FYP-2.
 \end{itemize}
 
-\section{Current revision verification}
+\section{Recorded Iteration 2 verification}
 On 3 December 2026, \texttt{python -m unittest discover -s tests -v} ran at \texttt{abae631} in an isolated Linux CPython 3.14.4 virtual environment. The suite ran 20 tests, passed 20, and reported zero failures, errors, skips or warnings. Dependencies used for this run were NumPy 2.5.5, Pillow 13.0.0, Pydantic 2.14.4, PyYAML 6.0.4 and headless OpenCV 5.1.0.95. The system interpreter lacked dependencies and the bundled Python failed to find its standard library on this checkout, so the current suite was verified outside the portable launcher.
 
 \begin{tabularx}{\textwidth}{p{.18\textwidth}Xp{.16\textwidth}}
@@ -186,5 +186,7 @@ Scenario & Image ordering, contract, stale records and cache routing with double
 \bottomrule
 \end{tabularx}
 
-The preceding historical test tables apply to Iteration~1. D-01 through D-05 remain baseline defect records. D-01's clustering path is no longer present, D-02 and D-03 still constrain any reintegrated detector, D-04 has unchanged-edit review in diffusion routes without full calibration, and D-05 remains open until thresholds are validated. Candidate generation failures and portable bootstrap failure are current findings. The unit suite used small fixtures or doubles, so full GPU inference, cross-model behavior and end-to-end acceptance remain pending.
-\reporttodo{TODO-TEST-001}{Record a reproducible fresh end-to-end evaluator run and its expected and actual acceptance results.}
+These results record the audit at \texttt{abae631}. The later source revision adds tests for layered validation, stale-pair prevention, annotation proposals, detector comparison, SQLite history and model traces. These tests exercise fixtures or doubles. Model-backed measurements are recorded separately in Chapter~\ref{ch:experiments}.
+
+\section{End-to-end acceptance checks}
+Use a fixed detector checkpoint and source manifest. The acceptance record identifies a deterministic pair with transformed labels, a passing pair with both detection lists and a reasoned verdict, an invalid or stale pair prevented from entering inference, and an unresolved diffusion example carrying its annotation review status. Replay preserves the selected relation and source and follow-up identities. A failed attempt remains attributable to its processing stage, revision and settings.

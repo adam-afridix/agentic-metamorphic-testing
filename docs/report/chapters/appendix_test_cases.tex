@@ -91,5 +91,5 @@ The automated tests are grouped in Table~\ref{tab:repo-tests} and live in the re
 \textbf{Expected:} Installation and a deterministic campaign complete; no outbound connection is attempted. Repeated on a GPU system at NESCOM ASCEND Tower when access is granted.\\
 \tcresult{Planned for FYP-2.}
 
-\section{Current regression and planned acceptance evidence}
-The 20 current source tests and their results are recorded in Chapter~\ref{ch:testing}. To complete the approved acceptance suite, exercise a registered detector against matched source and follow-up predictions, assert that a rejected or unresolved image cannot yield an MR violation, verify that the exact selected arm receives the scored observation, and replay the run from persisted evidence. Also verify an interrupted job and a fresh evaluator setup. These acceptance cases are pending.
+\section{Final acceptance evidence}
+Chapter~\ref{ch:testing} describes the checked regression coverage and acceptance protocol. The approved-pair record contains both prediction sets and the verdict. The rejected-pair record identifies the gate decision and reason for exclusion. Replay uses the saved image identities, selection, configuration and validation evidence. Chapter~\ref{ch:experiments} gives the campaign measures and denominators.

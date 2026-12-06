@@ -1,5 +1,7 @@
 # Final-report action register
 
+> Version 2.0 audit record. For the updated report and result replacement instructions, see the [version 2.1 handover](REPORT_UPDATE_GUIDE.md).
+
 Owners marked team or suggested need confirmation. The LaTeX draft switch only controls visibility of markers.
 
 ## P0 — Before FYP-1 Final
