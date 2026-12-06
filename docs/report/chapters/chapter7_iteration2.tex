@@ -1,7 +1,7 @@
 \chapter{Iteration 2: Design and Implementation}
 \label{ch:iteration2}
 \section{Implementation boundary}
-The current public workflow is documented at \texttt{4270f95} on \texttt{main2}. Its entry point is \texttt{main.py}. The historical mid-report prototype at \texttt{39923ad} preserves the earlier detector and selection-policy implementation. The current CLI selects with a local judge. Chapter~\ref{ch:experiments} defines the controlled random, fixed-order and contextual-bandit comparison separately from the default CLI.
+The current public workflow is documented at \texttt{4270f95} on \texttt{main2}. Its entry point is \texttt{main.py}. The historical mid-report prototype at \texttt{39923ad} preserves the earlier detector and selection-policy implementation. The current CLI selects with a local judge. Chapter~\ref{ch:experiments} defines the controlled comparison of random and fixed-order selection separately from the default CLI.
 
 \section{Dataset, scene and candidate generation}
 The VisDrone loader reads source images and annotation records. The generator combines a structured scene description, source annotations, predefined relations and relevant previous attempts. It can query a single local model or a configured ensemble. Schemas validate relation types, supported operations, target references and operation-specific parameters before execution. Retry outcomes and malformed responses appear in the run trace. The judge sees reproducibly shuffled candidate labels and can use crop evidence. It records a selected relation and rationale, or declines the pool.
