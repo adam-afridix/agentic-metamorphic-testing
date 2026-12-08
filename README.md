@@ -60,7 +60,10 @@ Run the local workspace from the repository root:
 python3 scripts/serve_ui.py
 ```
 
-Open http://localhost:8765. The UI reads existing JSONL artifacts under
+Open http://localhost:8765 for the upload home page. Choose a JPEG, PNG, or
+WebP image and its VisDrone YOLO label file to configure a one-image run.
+Use **Open workspace** to view and run the configured VisDrone dataset.
+The workspace reads existing JSONL artifacts under
 `outputs/mr_generation` and works as an artifact viewer on Python 3.10+
 without installing model dependencies. For a native run, start Ollama and
 launch the UI with the same Python environment you use for `main.py`.
@@ -76,7 +79,9 @@ execution log under `outputs/mr_generation/workspace`. The pipeline view
 highlights active stages using the model trace. **Case history** opens a saved
 image pair, selected MR, validation records, and the YOLO verdict where
 available. Use **Follow live** to return to the active image and **Model I/O**
-to open the run's HTML trace. With PyYAML installed, the center displays
+to open the run's HTML trace. Image Journey opens saved visual outputs such
+as segmentation, generated images, and detector overlays by default.
+With PyYAML installed, the center displays
 all models configured for the pipeline. Without PyYAML, it displays models
 observed in the selected case's trace.
 
@@ -413,10 +418,11 @@ python main.py --validate-all --test-detector --iteration 1 --limit 5
 
 Use `--test-detector` by itself to reuse a saved validation summary. Regenerate
 older summaries with `--validate-all` to bind the approval to the exact source,
-follow-up, and selected MR. Pairs marked failed, in review, or stale do not run
-through the detector. Both images use the same local checkpoint and inference
-settings from `mr_generation.detector_test`. Test results and both prediction
-lists are written to `.detector-tests.jsonl` alongside the saved selection.
+follow-up, and selected MR. The selected edit is eligible when its validation
+passed and its artifacts match that approval. Both images use the same local
+checkpoint and inference settings from `mr_generation.detector_test`. Test results
+and both prediction lists are written to `.detector-tests.jsonl` alongside the
+saved selection.
 
 For code edits, the test matches each image's predictions to its own annotations
 by class and one-to-one IoU. An eligible object detected on the source is
@@ -426,6 +432,25 @@ establish a regression. For diffusion edits, the detector still runs on the
 approved pair. Its result stays `inconclusive` until independent follow-up
 annotations are available. Video MRs require a sequence and an oracle for
 tracking or temporal behavior.
+
+When `horizontal_flip_fallback` is enabled, a full run uses the first
+`--limit` dataset images as its test set, including when resuming. An image
+whose selected edit cannot yield a conclusive verdict gets a horizontal flip
+with analytically mirrored boxes. The fallback passes when YOLO matches at
+least one eligible label in each view and retains every eligible source match.
+It fails when either view misses every eligible label or a source match is
+lost. Images with no suitable labels remain inconclusive. The output records
+the original test status, the route used for the verdict, and the match
+evidence. Disable the flag to evaluate only the selected MRs.
+
+When generating candidates for a full run, rotations and translations use a
+constant border so the edit cannot copy objects at the edge. Crops keep labels
+for visible portions of objects. The selector considers the full eligible pool
+and uses the same selection criteria for code, FLUX, and InstructPix2Pix edits.
+
+The COCO checkpoint maps the VisDrone `pedestrian` and `people` classes to
+`person`, and `motor` to `motorcycle`. Tests use the broader detector class
+for these matches.
 
 ### MR attempt memory
 

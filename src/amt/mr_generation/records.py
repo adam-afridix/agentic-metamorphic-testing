@@ -55,9 +55,11 @@ class SingleCandidateProposal(BaseModel):
 
 
 class GenerationResult(ImageCandidateSet):
+    candidates: list[CandidateMR] = Field(min_length=1, max_length=5)
     scene_description: SceneDescription | None = None
     retrieved_mr_ids: list[str]
     candidate_models: dict[str, str] | None = None
+    generator_errors: dict[str, str] | None = None
 
 
 class SelectionDecision(BaseModel):

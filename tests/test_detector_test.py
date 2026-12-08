@@ -11,9 +11,10 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import yaml
+from PIL import Image
 
 import main
-from amt.mr_generation.detector_test import compare_pair
+from amt.mr_generation.detector_test import compare_horizontal_flip, compare_pair
 from amt.mr_generation.visdrone_test_loader import TestImage
 
 
@@ -24,6 +25,51 @@ FLIPPED_CAR = {**SOURCE_CAR, "box_xyxy_norm": [0.7, 0.2, 0.9, 0.4]}
 
 
 class DetectorTests(TestCase):
+    def test_flip_oracle_distinguishes_no_detection_from_no_supported_labels(self):
+        person = {**CAR, "class_name": "pedestrian"}
+        image = TestImage("frame", Path("frame.png"), 100, 100, [person])
+        mr = {"type": "code_image", "parameters": {"operation": "horizontal_flip"}}
+        edit = {"annotations": [{**person, "status": "kept", "box_xywh_norm": [0.8, 0.3, 0.2, 0.2]}]}
+        config = {**SETTINGS, "class_aliases": {"pedestrian": "person", "people": "person"}}
+        original = [{**SOURCE_CAR, "class_name": "person"}]
+        edited = [{**FLIPPED_CAR, "class_name": "person"}]
+        passed = compare_horizontal_flip(original, edited, {"person"}, image, mr, edit, config)
+        self.assertEqual((passed["status"], passed["source_detection_count"], passed["follow_up_detection_count"]),
+                         ("satisfied", 1, 1))
+        missed = compare_horizontal_flip([], [], {"person"}, image, mr, edit, config)
+        self.assertEqual((missed["status"], missed["failure_check"]),
+                         ("potential_violation", "minimum_detection_coverage"))
+        unsupported = compare_horizontal_flip([], [], {"truck"}, image, mr, edit, config)
+        self.assertEqual(unsupported["status"], "inconclusive")
+
+    def test_coverage_fallback_runs_even_without_a_selected_edit(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "frame.png"
+            pixels = Image.new("RGB", (100, 100))
+            pixels.putpixel((5, 15), (255, 0, 0))
+            pixels.save(source)
+            image = TestImage("frame", source, 100, 100, [{**CAR, "class_id": 3}])
+            selection = root / "candidates.selection-I1.jsonl"
+            selection.with_suffix(".validation-summary.jsonl").touch()
+            checkpoint = root / "yolov8n.pt"
+            checkpoint.write_bytes(b"test checkpoint")
+            settings = {"code_image": {"seed": 0, "max_output_pixels": 10000},
+                        "detector_test": {"checkpoint": str(checkpoint), "horizontal_flip_fallback": True, **SETTINGS}}
+            with (patch.object(main, "iter_test_images", return_value=iter([image])),
+                  patch("amt.mr_generation.detector_test.LocalDetector") as detector,
+                  patch("builtins.print")):
+                detector.return_value.predict.return_value = [SOURCE_CAR], [FLIPPED_CAR], {"car"}
+                self.assertEqual(main.test_saved_pairs(root, selection, settings, iteration=1, limit=1), 0)
+            actual_source, follow_up = detector.return_value.predict.call_args.args
+            self.assertEqual(actual_source, source)
+            with Image.open(follow_up) as flipped:
+                self.assertEqual(flipped.getpixel((94, 15)), (255, 0, 0))
+            record = json.loads(selection.with_suffix(".detector-tests.jsonl").read_text())
+            self.assertEqual(record["status"], "satisfied")
+            self.assertEqual(record["test_route"], "horizontal_flip_fallback")
+            self.assertEqual(record["primary_test"]["status"], "skipped")
+
     def test_code_flip_uses_transformed_boxes_and_a_baseline_detection(self):
         image = TestImage("frame", Path("frame.png"), 100, 100, [CAR])
         mr = {"type": "code_image", "parameters": {"operation": "horizontal_flip"}}

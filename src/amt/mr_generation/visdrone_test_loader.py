@@ -35,6 +35,26 @@ def find_test_dev_root(dataset_root: Path) -> Path:
     )
 
 
+def read_annotations(label_path: Path, image_id: str) -> list[dict]:
+    instances = []
+    for index, line in enumerate(label_path.read_text(encoding="utf-8").splitlines()):
+        parts = line.split()
+        if not parts:
+            continue
+        if len(parts) != 5:
+            raise ValueError(f"Bad YOLO label at {label_path}:{index + 1}")
+        class_id = int(parts[0])
+        if not 0 <= class_id < len(CLASS_NAMES):
+            raise ValueError(f"Invalid VisDrone class id {class_id} in {label_path}")
+        instances.append({
+            "instance_ref": f"{image_id}:{index}",
+            "class_id": class_id,
+            "class_name": CLASS_NAMES[class_id],
+            "box_xywh_norm": list(map(float, parts[1:])),
+        })
+    return instances
+
+
 def iter_test_images(dataset_root: Path):
     root = find_test_dev_root(dataset_root)
     image_dir, label_dir = root / "images", root / "labels"
@@ -44,22 +64,5 @@ def iter_test_images(dataset_root: Path):
             raise FileNotFoundError(f"Missing test-dev label file for {image_path.name}")
         with Image.open(image_path) as image:
             width, height = image.size
-        instances = []
-        for index, line in enumerate(label_path.read_text(encoding="utf-8").splitlines()):
-            parts = line.split()
-            if not parts:
-                continue
-            if len(parts) != 5:
-                raise ValueError(f"Bad YOLO label at {label_path}:{index + 1}")
-            class_id = int(parts[0])
-            if not 0 <= class_id < len(CLASS_NAMES):
-                raise ValueError(f"Invalid VisDrone class id {class_id} in {label_path}")
-            cx, cy, bw, bh = map(float, parts[1:])
-            instances.append({
-                "instance_ref": f"{image_path.stem}:{index}",
-                "class_id": class_id,
-                "class_name": CLASS_NAMES[class_id],
-                "box_xywh_norm": [cx, cy, bw, bh],
-            })
-        yield TestImage(image_path.stem, image_path, width, height, instances)
+        yield TestImage(image_path.stem, image_path, width, height, read_annotations(label_path, image_path.stem))
 

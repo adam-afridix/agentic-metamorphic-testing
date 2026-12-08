@@ -43,7 +43,10 @@ mr_generation:
     confidence: 0.25
     nms_iou: 0.7
     match_iou: 0.5
+    horizontal_flip_fallback: true
     class_aliases:
+      pedestrian: person
+      people: person
       motor: motorcycle
   grounding_dino:
     checkpoint: "models/grounding-dino-base"

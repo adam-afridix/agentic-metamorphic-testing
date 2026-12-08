@@ -176,3 +176,33 @@ def compare_pair(original: list, edited: list, names: set, image, mr: dict, edit
             "out_of_scope_source_instances": sorted((source.keys() - retained - removed) | clipped),
             "unmapped_classes": sorted({item["class_name"] for item in [*source.values(), *follow_up.values()]} - mapping.keys()),
             "source_matches": before, "follow_up_matches": after}
+
+
+def compare_horizontal_flip(original: list, edited: list, names: set, image, mr: dict, edit: dict,
+                            settings: dict) -> dict:
+    """Check minimum labeled detection coverage and retention under a mirror transform."""
+    result = compare_pair(original, edited, names, image, mr, edit, None, settings)
+    eligible = {item["instance_ref"] for item in edit["annotations"]
+                if item["status"] == "kept" and item["class_name"] not in result["unmapped_classes"]}
+    source_hits = eligible & result["source_matches"].keys()
+    follow_up_hits = eligible & result["follow_up_matches"].keys()
+    result.update(oracle="horizontal_flip_detection_and_retention", minimum_detected_instances=1,
+                  eligible_instance_count=len(eligible), source_detection_count=len(source_hits),
+                  follow_up_detection_count=len(follow_up_hits))
+    if not eligible:
+        result.update(status="inconclusive", reason="No eligible annotation belongs to a class YOLO supports")
+    elif not source_hits and not follow_up_hits:
+        result.update(status="potential_violation", failure_check="minimum_detection_coverage",
+                      reason="YOLO matched no eligible labeled object in either the source or its horizontal flip")
+    elif not source_hits:
+        result.update(status="potential_violation", failure_check="minimum_detection_coverage",
+                      reason="YOLO matched no eligible labeled object in the source")
+    elif not follow_up_hits:
+        result.update(status="potential_violation", failure_check="minimum_detection_coverage",
+                      reason="YOLO matched no eligible labeled object in the horizontal flip")
+    elif result["lost_instances"]:
+        result.update(failure_check="retention",
+                      reason="The horizontal flip lost one or more previously matched labeled objects")
+    else:
+        result["reason"] = "YOLO matched eligible objects in both views and retained every source match after the flip"
+    return result

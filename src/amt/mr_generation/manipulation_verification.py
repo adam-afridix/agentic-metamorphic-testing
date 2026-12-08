@@ -113,14 +113,25 @@ def verify_manipulation(validator: OllamaStages, source: str, follow_up: str, co
         changes.append(record)
     evidence = {"requested_edit": context, "detected_changes": changes,
                 "comparison_complete": differences.comparison_complete}
-    judgment = validator.compare_images(
-        [{"role": "system", "content": COHERENCE_PROMPT},
-         {"role": "user", "content": json.dumps(evidence, ensure_ascii=False)}],
-        CoherenceReport, **images, stage="edit coherence",
-    )
-    alignments = {change.id: change.alignment for change in judgment.changes}
-    if len(judgment.changes) != len(changes) or set(alignments) != {change["id"] for change in changes}:
+    messages = [{"role": "system", "content": COHERENCE_PROMPT},
+                {"role": "user", "content": json.dumps(evidence, ensure_ascii=False)}]
+    expected_ids = [change["id"] for change in changes]
+    for attempt in range(2):
+        judgment = validator.compare_images(messages, CoherenceReport, **images, stage="edit coherence")
+        returned_ids = sorted(change.id for change in judgment.changes)
+        if returned_ids == expected_ids:
+            break
+        if attempt == 0:
+            messages.extend([
+                {"role": "assistant", "content": judgment.model_dump_json()},
+                {"role": "user", "content": (
+                    f"The previous response judged IDs {returned_ids}. "
+                    f"Return one judgment for each of these IDs exactly once: {expected_ids}."
+                )},
+            ])
+    else:
         raise ValueError("Coherence response must judge each detected change exactly once")
+    alignments = {change.id: change.alignment for change in judgment.changes}
     values = set(alignments.values())
     if judgment.requested_effect == "missing" or "unintended" in values or judgment.additional_unintended_change:
         status = "fail"

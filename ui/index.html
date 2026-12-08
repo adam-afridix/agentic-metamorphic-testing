@@ -10,10 +10,10 @@
 </head>
 <body>
   <header class="masthead">
-    <div class="brand"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Metamorph</span></div>
+    <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Metamorph</span></a>
     <span class="project">VisDrone <span aria-hidden="true">/</span> YOLOv8n</span>
     <nav class="app-nav" aria-label="Workspace">
-      <a href="/" aria-current="page">Live Run</a><a href="/new-run" id="new-tab" hidden>New Run</a><a href="/history">Run History</a>
+      <a href="/workspace" aria-current="page">Live Run</a><a href="/new-run" id="new-tab" hidden>New Run</a><a href="/history">Run History</a>
     </nav>
     <span id="connection" class="connection" role="status"><i></i><span>Connecting</span></span>
   </header>
@@ -46,12 +46,14 @@
             <div class="orbit-grid" aria-hidden="true"></div>
             <div id="active-link" class="active-link" aria-hidden="true" hidden></div>
             <div id="hub" class="hub">
-              <div id="hub-image" class="hub-image"><i aria-hidden="true"></i></div>
+              <div class="hub-stack"><div id="hub-image" class="hub-image"><i aria-hidden="true"></i></div></div>
               <strong id="hub-title">Source image</strong>
               <span id="hub-stage">Select a case to inspect</span>
+              <button id="swap-hub-image" class="hub-swap" type="button" aria-controls="hub-image" hidden>Show source</button>
             </div>
             <div id="nodes"></div>
           </div>
+          <ol id="pipeline-steps" class="pipeline-steps" aria-label="Pipeline steps"></ol>
           <footer class="pipeline-footer">
             <span id="job-status"></span>
             <a id="report" target="_blank" rel="noopener" hidden>Model I/O ↗</a>
@@ -89,14 +91,25 @@
         <div class="image-link" aria-hidden="true">↓</div>
         <figure class="surface image-card">
           <figcaption><span class="image-dot follow-dot"></span>Follow-up</figcaption>
-          <div class="image" id="follow-up"><span>No follow-up recorded</span></div>
+          <div class="follow-frame">
+            <div class="image" id="follow-up"><span>No follow-up recorded</span></div>
+            <span id="follow-verdict" class="detector-mark image-verdict" hidden></span>
+          </div>
           <div class="overlays">
             <label hidden><input id="mask" type="checkbox"> Edit mask</label>
-            <label hidden><input id="boxes" type="checkbox"> YOLO boxes</label>
+            <label hidden><input id="boxes" type="checkbox" checked> <span class="prediction-label">YOLO predictions</span></label>
+            <label hidden><input id="misses" type="checkbox" checked> <span class="missed-label">Missed labels</span> / <span class="edit-failure-label">Lost after edit</span></label>
           </div>
         </figure>
     </section>
     <details class="surface log" id="log-panel" hidden><summary>Execution log</summary><pre id="log"></pre></details>
   </main>
+  <dialog id="image-preview" class="image-preview" aria-labelledby="image-preview-title">
+    <header class="image-preview-header">
+      <h2 id="image-preview-title">Image preview</h2>
+      <form method="dialog"><button class="secondary" type="submit" autofocus>Close</button></form>
+    </header>
+    <div id="image-preview-content" class="image"></div>
+  </dialog>
 </body>
 </html>

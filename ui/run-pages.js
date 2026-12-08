@@ -58,7 +58,7 @@ function showHistory() {
     const row = element("tr");
     const title = element("th");
     title.scope = "row";
-    const liveUrl = "/?" + new URLSearchParams({run: run.id});
+    const liveUrl = "/workspace?" + new URLSearchParams({run: run.id});
     title.append(link(run.id, liveUrl), element("small", [
       presets[run.preset], run.date ? new Date(run.date * 1000).toLocaleString() : "",
     ].filter(Boolean).join(" · "), "muted"));
@@ -82,7 +82,9 @@ function showHistory() {
       links.append(artifact);
     }
     if (canLaunch && presets[run.preset] && Number.isInteger(run.limit)) {
-      links.append(link("Reuse preset", "/new-run?" + new URLSearchParams({preset: run.preset, limit: run.limit})));
+      const reuse = new URLSearchParams({preset: run.preset, limit: run.limit});
+      if (run.upload) reuse.set("upload", run.upload);
+      links.append(link("Reuse preset", "/new-run?" + reuse));
     }
     actions.append(links);
     row.append(title, status, element("td", String(run.images)), outcomes, element("td", duration(run.elapsed)), actions);
@@ -121,7 +123,9 @@ async function checkSetup() {
   byId("readiness").replaceChildren(element("p", "Checking setup…", "muted"));
   byId("launch-error").textContent = "";
   try {
-    const setup = await request("/api/setup?" + new URLSearchParams({preset}));
+    const query = new URLSearchParams({preset});
+    if (params.has("upload")) query.set("upload", params.get("upload"));
+    const setup = await request("/api/setup?" + query);
     if (requestNumber !== setupRequest) return;
     byId("setup-message").hidden = true;
     byId("setup-content").hidden = false;
@@ -162,7 +166,12 @@ async function initSetup() {
       return;
     }
     const limit = Number(params.get("limit"));
-    if (Number.isInteger(limit) && limit >= 1 && limit <= 100) byId("limit").value = limit;
+    if (params.has("upload")) {
+      byId("limit").value = 1;
+      byId("limit").readOnly = true;
+    } else if (Number.isInteger(limit) && limit >= 1 && limit <= 100) {
+      byId("limit").value = limit;
+    }
     const select = byId("preset");
     select.replaceChildren(...Object.entries(summary.presets).map(([key, label]) => new Option(label, key)));
     select.value = Object.hasOwn(summary.presets, params.get("preset")) ? params.get("preset") : "full";
@@ -190,9 +199,10 @@ if (page === "history") {
       const launched = await request("/api/run", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({preset: byId("preset").value, limit: byId("limit").valueAsNumber}),
+        body: JSON.stringify({preset: byId("preset").value, limit: byId("limit").valueAsNumber,
+                              upload: params.get("upload")}),
       });
-      location.assign("/?" + new URLSearchParams({run: `${launched.folder}/candidates`}));
+      location.assign("/workspace?" + new URLSearchParams({run: `${launched.folder}/candidates`}));
     } catch (error) {
       byId("launch-error").textContent = error.message;
       byId("preset").disabled = byId("check-setup").disabled = start.disabled = false;

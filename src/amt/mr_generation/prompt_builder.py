@@ -2,7 +2,7 @@
 
 import json
 
-from .records import ImageCandidateSet, SceneDescription
+from .records import SceneDescription
 from .reference_documents import MRReferences
 from .visdrone_test_loader import CLASS_NAMES, TestImage
 
@@ -161,6 +161,8 @@ REFERENCE: VisDrone/object-detection knowledge:
 
 Generate candidate MRs for image_id={image.image_id}.
 {candidate_request}
+Use the canonical class_name and omit the optional class_id. For removal, copy
+an exact instance_ref from this image into target_ref and omit count and placement.
 Return JSON matching this schema; do not execute any transformation."""
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -168,6 +170,5 @@ Return JSON matching this schema; do not execute any transformation."""
     ]
 
 
-OUTPUT_SCHEMA = ImageCandidateSet.model_json_schema()
 SCENE_SCHEMA = SceneDescription.model_json_schema()
 

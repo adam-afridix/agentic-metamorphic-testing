@@ -10,6 +10,7 @@ import json
 import os
 import sys
 from contextlib import ExitStack, nullcontext
+from itertools import islice
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from tempfile import TemporaryDirectory
 from typing import TextIO
@@ -419,17 +420,21 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
                      iteration: int, limit: int | None, memory: AttemptMemory | None = None) -> int:
     from amt.mr_generation.detector_test import LocalDetector, compare_pair
 
+    config = settings["detector_test"]
+    coverage = config.get("horizontal_flip_fallback", False)
     summary_path = selection_path.with_suffix(".validation-summary.jsonl")
     if not summary_path.is_file():
         raise FileNotFoundError(f"Run --validate-all before detector testing: {summary_path}")
-    gates = read_completed(summary_path, {"pass", "fail", "needs_review"})
-    eligible = {key for key, gate in gates.items() if gate["status"] == "pass" and gate.get("iteration") == iteration}
-    for image_id, gate in gates.items():
-        if image_id not in eligible and gate.get("iteration") == iteration:
-            trace_result("YOLO comparison result", {"image_id": image_id, "mr_id": gate["mr_id"],
-                         "status": "skipped", "reason": "Combined validation did not pass",
-                         "validation_status": gate["status"]})
-    selections = read_completed(selection_path, {"selected", "no_selection"})
+    gates = {key: gate for key, gate in read_completed(summary_path, {"pass", "fail", "needs_review"}).items()
+             if gate.get("iteration") == iteration}
+    eligible = {key for key, gate in gates.items() if gate["status"] == "pass"}
+    if not coverage:
+        for image_id, gate in gates.items():
+            if image_id not in eligible:
+                trace_result("YOLO comparison result", {"image_id": image_id, "mr_id": gate["mr_id"],
+                             "status": "skipped", "reason": "Combined validation did not pass",
+                             "validation_status": gate["status"]})
+    selections = read_completed(selection_path, {"selected", "no_selection", "error"})
     edits = {
         "code_image": read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"}),
         "flux_masked_edit": read_completed(selection_path.with_suffix(".flux.jsonl"), {"edited"}),
@@ -437,62 +442,118 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
     }
     reviews = read_completed(selection_path.with_suffix(".reviewed-follow-up.jsonl"), {"approved", "needs_review"})
     path = selection_path.with_suffix(".detector-tests.jsonl")
-    config = settings["detector_test"]
     if not 0 < config["match_iou"] <= 1:
         raise ValueError("detector_test.match_iou must be in (0, 1]")
     checkpoint = saved_artifact_path(config["checkpoint"])
     detector = None
     model_sha256 = None
     counts = dict.fromkeys(("satisfied", "potential_violation", "inconclusive", "stale_validation", "error"), 0)
-    attempted = 0
+    attempted = fallback_count = 0
+
+    def predict_pair(image: TestImage, follow_up: Path) -> tuple[dict, set]:
+        nonlocal detector, model_sha256
+        if detector is None:
+            detector = LocalDetector(checkpoint, config)
+            model_sha256 = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+        trace_image(image.image_id, image.image_path)
+        original, edited, names = detector.predict(image.image_path, follow_up)
+        return {"follow_up_path": str(follow_up), "checkpoint_sha256": model_sha256,
+                "detector_settings": config, "source_predictions": original, "follow_up_predictions": edited}, names
+
+    images = iter_test_images(dataset_root) if coverage or eligible else ()
+    if coverage:
+        images = islice(images, limit)
     with TemporaryDirectory(dir=path.parent) as temp:
         staged = Path(temp) / path.name
         with staged.open("w", encoding="utf-8") as output:
-            for image in iter_test_images(dataset_root) if eligible else ():
-                if limit is not None and attempted >= limit:
+            for image in images:
+                if not coverage and limit is not None and attempted >= limit:
                     break
-                if image.image_id not in eligible:
+                if not coverage and image.image_id not in eligible:
                     continue
-                gate = gates[image.image_id]
-                mr = selections.get(image.image_id, {}).get("selected_mr") or {}
+                gate = gates.get(image.image_id, {})
+                selection = selections.get(image.image_id, {})
+                mr = selection.get("selected_mr") or {}
                 kind = mr.get("type")
                 edit = edits.get(kind, {}).get(image.image_id, {})
-                record = {"image_id": image.image_id, "mr_id": gate["mr_id"], "iteration": iteration,
-                          "mr_type": kind, "source_path": str(image.image_path)}
-                attempt_id = None
-                try:
-                    pair_digest = current_detector_pair(image, mr, edit, gate, settings)
-                    if pair_digest is None:
-                        record.update(status="stale_validation", reason="Run --validate-all for the current image pair")
-                    else:
-                        if memory is not None:
-                            attempt_id = observe_memory_edit(memory, image, mr, edit, iteration, pair_digest)
-                        if detector is None:
-                            detector = LocalDetector(checkpoint, config)
-                            model_sha256 = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
-                        attempted += 1
-                        follow_up = saved_artifact_path(edit["image_path"])
-                        trace_image(image.image_id, image.image_path)
-                        before, after, names = detector.predict(image.image_path, follow_up)
-                        review = reviews.get(image.image_id, {})
-                        if (review.get("status") != "approved" or review.get("mr_id") != mr["mr_id"]
-                                or review.get("detector_pair_sha256") != pair_digest):
-                            review = None
-                        record.update(follow_up_path=str(follow_up), detector_pair_sha256=pair_digest,
-                                      checkpoint_sha256=model_sha256, detector_settings=config,
-                                      source_predictions=before, follow_up_predictions=after)
-                        record.update(compare_pair(before, after, names, image, mr, edit, review, config))
-                except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-                    record.update(status="error", reason=str(exc))
+                base = {"image_id": image.image_id, "iteration": iteration, "source_path": str(image.image_path)}
+                record = {**base, "mr_id": mr.get("mr_id", gate.get("mr_id")), "mr_type": kind,
+                          "test_route": "selected_mr"}
+                if image.image_id in eligible:
+                    attempt_id = None
+                    try:
+                        pair_digest = current_detector_pair(image, mr, edit, gate, settings)
+                        if pair_digest is None:
+                            record.update(status="stale_validation", reason="Run --validate-all for the current image pair")
+                        else:
+                            if memory is not None:
+                                attempt_id = observe_memory_edit(memory, image, mr, edit, iteration, pair_digest)
+                            attempted += 1
+                            evidence, names = predict_pair(image, saved_artifact_path(edit["image_path"]))
+                            record.update(evidence, detector_pair_sha256=pair_digest)
+                            review = reviews.get(image.image_id, {})
+                            if (review.get("status") != "approved" or review.get("mr_id") != mr["mr_id"]
+                                    or review.get("detector_pair_sha256") != pair_digest):
+                                review = None
+                            record.update(compare_pair(evidence["source_predictions"], evidence["follow_up_predictions"],
+                                                       names, image, mr, edit, review, config))
+                    except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                        record.update(status="error", reason=str(exc))
+                    if attempt_id is not None:
+                        memory.detector(attempt_id, record, gate)
+                elif gate:
+                    record.update(status="skipped", reason="The selected edit did not pass combined validation",
+                                  validation_status=gate["status"])
+                else:
+                    record.update(status="skipped", reason=selection.get("error") or selection.get("reason")
+                                  or "No validated edit was available")
+                if coverage and record["status"] not in {"satisfied", "potential_violation"}:
+                    primary = {key: record[key] for key in
+                               ("mr_id", "mr_type", "status", "reason", "validation_status", "detector_pair_sha256")
+                               if key in record}
+                    trace_result("Selected MR detector result", record)
+                    record = {**base, "primary_test": primary, "test_route": "horizontal_flip_fallback"}
+                    fallback_count += 1
+                    try:
+                        record.update(test_flip_fallback(image, iteration, selection_path, settings, predict_pair))
+                    except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError, OverflowError) as exc:
+                        record.update(status="error", reason=str(exc))
                 counts[record["status"]] += 1
                 write_record(output, record, trace_stage="YOLO comparison result")
-                if attempt_id is not None:
-                    memory.detector(attempt_id, record, gate)
                 if record["status"] == "error" and detector is None:
                     break
         staged.replace(path)
-    print({"detector_tests": counts, "quality_pass_cases": len(eligible), "output": str(path)})
-    return int(bool(counts["error"]))
+    print({"detector_tests": counts, "quality_pass_cases": len(eligible), "flip_fallbacks": fallback_count,
+           "output": str(path)})
+    return int(bool(counts["error"] or (coverage and (counts["inconclusive"] or counts["stale_validation"]))))
+
+
+def test_flip_fallback(image: TestImage, iteration: int, selection_path: Path, settings: dict,
+                       predict_pair) -> dict:
+    from amt.mr_generation.code_image_edit import execute_code_image
+    from amt.mr_generation.detector_test import compare_horizontal_flip
+
+    mr = {"mr_id": f"MR-{image.image_id}-I{iteration}-flip", "type": "code_image",
+          "gherkin": "Given a labeled image, when it is flipped horizontally, then YOLO detects at least one "
+                     "eligible labeled object in each view and retains every eligible source detection.",
+          "parameters": {"operation": "horizontal_flip"},
+          "expected": {"class_change": "preserve", "annotation_rule": "Mirror visible labeled boxes horizontally."}}
+    code_settings = settings["code_image"]
+    digest = image_edit_input_digest(image, mr, code_settings)
+    follow_up = selection_path.with_suffix(".fallback-edits").resolve() / mr["mr_id"] / f"{digest[:16]}.png"
+    trace_image(image.image_id, image.image_path)
+    trace_progress("Horizontal flip fallback")
+    edit = execute_code_image(image, mr, code_settings, digest, follow_up)
+    trace_result("Horizontal flip fallback", {"image_id": image.image_id, "mr_id": mr["mr_id"], **edit},
+                 artifacts={"image_path": follow_up, "label_path": saved_artifact_path(edit["label_path"])})
+    if edit["review_status"] != "not_required":
+        raise ValueError("Horizontal flip labels require review: " + "; ".join(edit["review_reasons"]))
+    evidence, names = predict_pair(image, follow_up)
+    result = compare_horizontal_flip(evidence["source_predictions"], evidence["follow_up_predictions"],
+                                     names, image, mr, edit, settings["detector_test"])
+    pair_digest = detector_pair_digest(image, edit, digest, hashlib.sha256(follow_up.read_bytes()).hexdigest())
+    return {"mr_id": mr["mr_id"], "mr_type": mr["type"], "evaluated_mr": mr, "label_path": edit["label_path"],
+            "detector_pair_sha256": pair_digest, **evidence, **result}
 
 
 def current_detector_pair(image: TestImage, mr: dict, edit: dict, gate: dict, settings: dict) -> str | None:
@@ -595,6 +656,7 @@ def propose_saved_flux_boxes(dataset_root: Path, selection_path: Path, settings:
 def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selection_path: Path, settings: dict,
                           memory: AttemptMemory | None = None) -> int:
     outcome = 0
+    coverage = args.test_detector and settings.get("detector_test", {}).get("horizontal_flip_fallback", False)
     checks = ((args.validate_logical, "logical_alignment"), (args.validate_scenario, "scenario_alignment"),
               (args.validate_clip, "clip_validation"),
               (args.verify_manipulation, "manipulation_verification"))
@@ -622,17 +684,20 @@ def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selectio
                                       (args.test_detector, test_saved_pairs, {"memory": memory})):
         if requested:
             try:
-                outcome |= stage(dataset_root, selection_path, settings, iteration=args.iteration, limit=args.limit,
-                                 **options)
+                result = stage(dataset_root, selection_path, settings, iteration=args.iteration, limit=args.limit,
+                               **options)
             except (OSError, SQLiteError, ValueError, KeyError, TypeError) as exc:
                 print(exc, file=sys.stderr)
-                outcome = 1
+                result = 1
+            if coverage and stage is test_saved_pairs:
+                return result
+            outcome |= result
     return outcome
 
 
 def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
                   generators: list[OllamaStages], *, include_image: bool, ensemble: bool,
-                  history: list[dict] | None = None) -> GenerationResult:
+                  history: list[dict] | None = None, detector_coverage: bool = False) -> GenerationResult:
     context = image_context(image)
     scene = None
     encoded_image = None
@@ -644,18 +709,18 @@ def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
     selected_entries = analysis.retrieve_mrs(context, refs, encoded_image, release_model=ensemble)
     candidates = []
     candidate_models = {} if ensemble else None
-    generation_errors = []
+    generation_errors = {}
     for generator in generators:
         try:
             proposals = generator.generate_candidates(
                 image, context, refs, selected_entries, single_candidate=ensemble, release_model=ensemble,
-                history=history,
+                history=history, prefer_automatic_oracle=detector_coverage,
             )
         except (RuntimeError, ValueError) as exc:
-            if not analysis.show_model_output:
+            if not detector_coverage and not analysis.show_model_output:
                 raise
             print(f"[{image.image_id}] {exc}", flush=True)
-            generation_errors.append(str(exc))
+            generation_errors[generator.model] = str(exc)
             continue
         for candidate in proposals:
             if candidate_models is not None:
@@ -663,11 +728,12 @@ def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
                 candidate = candidate.model_copy(update={"mr_id": candidate_id})
                 candidate_models[candidate_id] = generator.model
             candidates.append(candidate)
-    if generation_errors:
-        raise ValueError("\n".join(generation_errors))
+    if not candidates or (generation_errors and not detector_coverage):
+        raise ValueError("\n".join(generation_errors.values()) or "No generator returned an MR proposal")
     return GenerationResult(
         image_id=image.image_id, candidates=candidates, candidate_models=candidate_models,
         scene_description=scene, retrieved_mr_ids=list(selected_entries),
+        generator_errors=generation_errors or None,
     )
 
 
@@ -688,11 +754,12 @@ def main() -> int:
     parser.add_argument("--verify-manipulation", action="store_true", help="verify requested visual changes in saved diffusion edits")
     parser.add_argument("--validate-logical", action="store_true", help="check whether the selected MR's expected outcome follows")
     parser.add_argument("--validate-all", action="store_true", help="run all validation checks and write a case summary")
-    parser.add_argument("--test-detector", action="store_true", help="test only image pairs that passed --validate-all")
+    parser.add_argument("--test-detector", action="store_true",
+                        help="test validated image pairs and use the configured horizontal-flip fallback")
     parser.add_argument("--propose-flux-boxes", action="store_true",
                         help="propose reviewable Grounding DINO boxes for validated FLUX edits")
     parser.add_argument("--iteration", type=int, help="positive iteration number used in selected MR IDs")
-    parser.add_argument("--limit", type=int, help="process at most this many new images")
+    parser.add_argument("--limit", type=int, help="process at most this many images")
     parser.add_argument("--output", type=Path, help="override the JSONL candidate output path")
     parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "config.yaml",
                         help="load pipeline configuration from this YAML file")
@@ -701,6 +768,8 @@ def main() -> int:
     parser.add_argument("--overwrite", action="store_true",
                         help="replace the candidate output and the requested outputs for this iteration")
     args = parser.parse_args()
+    if args.limit is not None and args.limit < 0:
+        parser.error("--limit must be nonnegative")
 
     import yaml
     config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
@@ -835,6 +904,7 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
 
     models_checked = False
     execution_enabled = args.execute_code or args.segment or args.instruct
+    coverage = args.test_detector and settings["detector_test"].get("horizontal_flip_fallback", False)
     if args.limit != 0 and not execution_enabled:
         try:
             required_models = [analysis.model, *generator_tags]
@@ -870,7 +940,10 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
             cleanup.callback(flux_editor.release)
         if instruct_editor is not None:
             cleanup.callback(instruct_editor.release)
-        for image in iter_test_images(dataset_root):
+        images = iter_test_images(dataset_root)
+        if coverage:
+            images = islice(images, args.limit)
+        for image in images:
             cached = existing.get(image.image_id)
             previous_selection = completed_selection.get(image.image_id)
             selection_is_current = (cached is not None and previous_selection is not None
@@ -941,7 +1014,8 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
             if generation_record is None:
                 try:
                     result = generate_pool(image, refs, analysis, generators, include_image=include_image,
-                                           ensemble=ensemble, history=memory.history(image) if memory else None)
+                                           ensemble=ensemble, history=memory.history(image) if memory else None,
+                                           detector_coverage=coverage)
                 except (RuntimeError, SQLiteError, ValueError, OSError, KeyError, TypeError) as exc:
                     write_record(output, {"status": "error", "image_id": image.image_id,
                                           "error_type": type(exc).__name__, "error": str(exc)}, trace_stage="Candidate generation result")
@@ -960,8 +1034,10 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                 try:
                     if cached is not None:
                         result = GenerationResult.model_validate({key: value for key, value in cached.items() if key != "status"})
-                    if len(result.candidates) != 3 or len({mr.mr_id for mr in result.candidates}) != 3:
-                        raise ValueError("Selection needs exactly three proposals with distinct candidate IDs")
+                    count = len(result.candidates)
+                    if count > 3 or (not coverage and count != 3) or len({mr.mr_id for mr in result.candidates}) != count:
+                        requirement = "one to three" if coverage else "exactly three"
+                        raise ValueError(f"Selection needs {requirement} proposals with distinct candidate IDs")
                     pool, ineligible = prepare_candidates(image, result.candidates, args.iteration)
                     if pool:
                         history = memory.history(image, pool.values()) if memory else None
@@ -1114,7 +1190,7 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
             if editor is not None:
                 editor.release()
         validation_status = run_saved_validations(args, dataset_root, selection_path, settings, memory)
-    return 1 if errors or validation_status else 0
+    return 1 if validation_status or (errors and not coverage) else 0
 
 
 if __name__ == "__main__":

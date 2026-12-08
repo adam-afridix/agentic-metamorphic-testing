@@ -1,6 +1,10 @@
 """Serve the local Testing Workspace and launch the existing VisDrone CLI."""
 import argparse
+from base64 import b64decode
+from functools import lru_cache
+from io import BytesIO
 import json
+from math import isfinite
 import mimetypes
 import os
 import re
@@ -10,6 +14,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from ipaddress import IPv4Interface, ip_address
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, time
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
@@ -17,14 +22,24 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from amt.mr_generation.visdrone_test_loader import read_annotations
+
 OUTPUTS = ROOT / "outputs" / "mr_generation"
+UPLOADS = OUTPUTS / "uploads"
 DATASETS = tuple(ROOT.glob("visdrone-dataset*")) + (ROOT / "VisDrone2019-DET-test-dev",)
 TEST_IMAGES = tuple(
     folder for dataset in DATASETS
     for folder in dataset.glob("**/VisDrone2019-DET-test-dev/images")
 ) + (ROOT / "VisDrone2019-DET-test-dev" / "images",)
-ASSETS = {"/": "index.html", "/new-run": "new-run.html", "/history": "history.html",
-          "/app.js": "app.js", "/run-pages.js": "run-pages.js", "/style.css": "style.css"}
+ASSETS = {"/": "home.html", "/workspace": "index.html", "/new-run": "new-run.html", "/history": "history.html",
+          "/screenshot": "screenshot.html", "/screenshot.js": "screenshot.js",
+          "/app.js": "app.js", "/home.js": "home.js", "/run-pages.js": "run-pages.js", "/style.css": "style.css"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_LABEL_BYTES = 256 * 1024
+MAX_IMAGE_PIXELS = 16_777_216
 STAGES = {"": "Candidates", "selection": "MR selection", "code": "Code edit",
           "segmentation": "Mask preparation", "flux": "FLUX Fill",
           "instruct": "InstructPix2Pix", "scenario-alignment": "Scenario alignment",
@@ -52,7 +67,7 @@ PRESET_STEPS = {
     "--select": "Select an MR", "--execute-code": "Apply a deterministic edit", "--segment": "Prepare a OneFormer mask",
     "--flux": "Apply a FLUX masked edit", "--instruct": "Apply an InstructPix2Pix edit",
     "--validate-scenario": "Check scenario alignment", "--validate-all": "Run applicable validation checks",
-    "--propose-flux-boxes": "Propose FLUX follow-up boxes", "--test-detector": "Compare eligible pairs with YOLO",
+    "--propose-flux-boxes": "Propose FLUX follow-up boxes", "--test-detector": "Test with YOLO",
 }
 CHECKPOINTS = {
     "--segment": ("OneFormer", "segmentation", "checkpoint_dir"),
@@ -95,7 +110,7 @@ def configured_models():
     return [{"id": model, "roles": roles} for model, roles in models.items()]
 
 
-def readiness(preset, portable):
+def readiness(preset, portable, upload=None):
     flags = PRESETS[preset]
     response = {"steps": ["Describe the image and generate MR candidates",
                           *(PRESET_STEPS[flag] for flag in flags if flag in PRESET_STEPS)],
@@ -110,11 +125,12 @@ def readiness(preset, portable):
     except yaml.YAMLError as error:
         checks.append({"label": "Pipeline configuration", "state": "missing", "detail": str(error)})
         return response
-    dataset = ROOT / settings["dataset_root"]
-    response["dataset"] = str(settings["dataset_root"])
+    dataset = upload or ROOT / settings["dataset_root"]
+    response["dataset"] = "Uploaded image" if upload else str(settings["dataset_root"])
     split = next((folder for folder in (dataset, *dataset.glob("**/VisDrone2019-DET-test-dev"))
                   if (folder / "images").is_dir() and (folder / "labels").is_dir()), None)
-    checks.append({"label": "VisDrone dataset", "state": "ready" if split else "missing",
+    checks.append({"label": "Uploaded image and labels" if upload else "VisDrone dataset",
+                   "state": "ready" if split else "missing",
                    "detail": "Images and YOLO labels found." if split else "Could not find test-dev images/ and labels/."})
     if "--test-detector" in flags:
         response["detector"] = settings.get("detector_test", {}).get("checkpoint")
@@ -166,9 +182,88 @@ def image_url(value):
 
 
 def readable_image(path):
-    return (path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+    return (path.suffix.lower() in IMAGE_EXTENSIONS
             and any(within(path, folder) for folder in (OUTPUTS, *DATASETS))
             and path.is_file())
+
+
+def uploaded_dataset(upload_id):
+    if upload_id is None:
+        return None
+    if not isinstance(upload_id, str) or not re.fullmatch(r"[0-9a-f]{16}", upload_id):
+        raise ValueError("This upload identifier is invalid.")
+    dataset = UPLOADS / upload_id
+    if not within(dataset, UPLOADS) or not (dataset / "images" / "upload.png").is_file() or not (
+        dataset / "labels" / "upload.txt"
+    ).is_file():
+        raise ValueError("This upload is unavailable. Choose the image and labels again.")
+    return dataset
+
+
+def decode_image(contents):
+    try:
+        from PIL import Image
+    except ImportError as error:
+        raise RuntimeError("Start the workspace with its model-enabled Python to upload images.") from error
+    if not 0 < len(contents) <= MAX_IMAGE_BYTES:
+        raise ValueError("Choose an image no larger than 10 MB.")
+    try:
+        with Image.open(BytesIO(contents), formats=("JPEG", "PNG", "WEBP")) as image:
+            if image.width * image.height > MAX_IMAGE_PIXELS or getattr(image, "is_animated", False):
+                raise ValueError("Choose a still image with at most 16.7 million pixels.")
+            return image.convert("RGB")
+    except (OSError, Image.DecompressionBombError) as error:
+        raise ValueError("Choose a readable JPEG, PNG, or WebP image.") from error
+
+
+def save_screenshot(contents):
+    image = decode_image(contents)
+    inbox = OUTPUTS / "screenshots"
+    inbox.mkdir(parents=True, exist_ok=True, mode=0o700)
+    identifier = uuid4().hex[:16]
+    with TemporaryDirectory(dir=inbox) as name:
+        temporary = Path(name) / "screenshot.png"
+        image.save(temporary)
+        temporary.replace(inbox / f"{identifier}.png")
+    return identifier
+
+
+def save_upload(data):
+    encoded, labels = data.get("image"), data.get("labels")
+    if not isinstance(encoded, str) or not isinstance(labels, str):
+        raise ValueError("Choose an image and its YOLO labels file.")
+    labels = labels.removeprefix("\ufeff")
+    if len(labels.encode("utf-8")) > MAX_LABEL_BYTES:
+        raise ValueError("The labels file must be 256 KB or smaller.")
+    for number, line in enumerate(labels.splitlines(), 1):
+        fields = line.split()
+        if not fields:
+            continue
+        try:
+            category, cx, cy, width, height = fields
+            values = [float(value) for value in (cx, cy, width, height)]
+            valid = (0 <= int(category) <= 9
+                     and all(isfinite(value) and 0 <= value <= 1 for value in values)
+                     and values[2] > 0 and values[3] > 0)
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError(f"Invalid YOLO label on line {number}. Use class ID 0–9 and normalized x, y, width, height.")
+    try:
+        contents = b64decode(encoded, validate=True)
+    except ValueError as error:
+        raise ValueError("The uploaded image could not be read.") from error
+    pixels = decode_image(contents)
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    upload_id = uuid4().hex[:16]
+    with TemporaryDirectory(dir=UPLOADS) as name:
+        temp = Path(name)
+        (temp / "images").mkdir()
+        (temp / "labels").mkdir()
+        pixels.save(temp / "images" / "upload.png")
+        (temp / "labels" / "upload.txt").write_text(labels, encoding="utf-8")
+        temp.rename(UPLOADS / upload_id)
+    return upload_id
 
 
 def records(path):
@@ -216,7 +311,8 @@ def run_detail(files):
             continue
         for image_id, record in records(files[stage]).items():
             case = cases.setdefault(image_id, {"id": image_id, "stages": []})
-            case["stages"].append({"key": stage or "candidates", "name": title, "record": record})
+            entry = {"key": stage or "candidates", "name": title, "record": record}
+            case["stages"].append(entry)
             if isinstance(record.get("iteration"), int):
                 case["iteration"] = record["iteration"]
             if stage == "selection":
@@ -228,7 +324,7 @@ def run_detail(files):
             if stage == "detector-tests":
                 case["detector"] = record
                 follow_up = image_url(record.get("follow_up_path"))
-                if follow_up:
+                if follow_up or record.get("test_route") == "horizontal_flip_fallback":
                     case["followUp"] = follow_up
             source = image_url(record.get("source_path"))
             if source:
@@ -236,6 +332,7 @@ def run_detail(files):
             if stage in {"code", "flux", "instruct"}:
                 follow_up = image_url(record.get("image_path"))
                 if follow_up:
+                    entry["image"] = follow_up
                     case["followUp"] = follow_up
             if stage == "segmentation":
                 case["mask"] = image_url(record.get("mask_path"))
@@ -246,13 +343,89 @@ def run_detail(files):
                 if url:
                     case["original"] = url
                     break
+        add_missed_boxes(case)
     return list(cases.values())
 
 
-def trace_directory(candidate_path):
+def annotation_box(annotation):
+    box = annotation.get("box_xywh_norm")
+    if not isinstance(box, list) or len(box) != 4 or not all(
+        isinstance(value, (int, float)) and isfinite(value) for value in box
+    ):
+        return None
+    x, y, width, height = box
+    left, top = max(0, x - width / 2), max(0, y - height / 2)
+    right, bottom = min(1, x + width / 2), min(1, y + height / 2)
+    if left < right and top < bottom:
+        return {"box_xyxy_norm": [left, top, right, bottom], "class_name": annotation.get("class_name"),
+                "instance_ref": annotation.get("instance_ref")}
+    return None
+
+
+def add_missed_boxes(case):
+    detector = case.get("detector", {})
+    stages = {stage["key"]: stage["record"] for stage in case["stages"]}
+    mask_result = stages.get("segmentation", {})
+    target_missed = mask_result.get("status") == "needs_review" and mask_result.get("reason") in {
+        "OneFormer found no instances",
+        "No predicted instance matches the target annotation closely enough",
+    }
+    has_matches = isinstance(detector.get("source_matches"), dict)
+    if not case.get("original") or not (has_matches or target_missed):
+        return
+    source_url = urlsplit(case["original"])
+    source = ROOT / parse_qs(source_url.query)["path"][0]
+    dataset = source.parent.parent
+    labels = dataset / "labels" / f"{source.stem}.txt"
+    if source.parent.name != "images" or not within(labels, dataset):
+        return
+    try:
+        annotations = read_annotations(labels, source.stem)
+    except (OSError, ValueError):
+        return
+    if target_missed:
+        target_ref = (case.get("mr") or {}).get("parameters", {}).get("target_ref")
+        target = next((a for a in annotations if a["instance_ref"] == target_ref), None)
+        if target and (box := annotation_box(target)):
+            case["oneFormerMissed"] = [box]
+    if not has_matches:
+        return
+
+    lost = detector["source_matches"].keys() & set(detector.get("lost_instances", []))
+
+    def missed(items, matches, failure_refs=()):
+        return [{**box, "edit_failure": item["instance_ref"] in failure_refs}
+                for item in items if item["instance_ref"] not in matches and (box := annotation_box(item))]
+
+    follow_up = []
+    if detector.get("test_route") == "horizontal_flip_fallback":
+        for item in annotations:
+            x, y, width, height = item["box_xywh_norm"]
+            follow_up.append({**item, "box_xywh_norm": [1 - x, y, width, height]})
+    elif detector.get("mr_type") == "code_image":
+        edit = stages.get("code", {})
+        if edit.get("mr_id") == detector["mr_id"] and image_url(edit.get("image_path")) == case.get("followUp"):
+            follow_up = edit.get("annotations", [])
+    else:
+        review = stages.get("reviewed-follow-up", {})
+        if (review.get("status") == "approved" and review.get("mr_id") == detector["mr_id"]
+                and review.get("detector_pair_sha256") == detector.get("detector_pair_sha256")):
+            follow_up = review.get("annotations", [])
+    case["missedBoxes"] = {
+        "source": missed(annotations, detector["source_matches"]),
+        "followUp": missed(follow_up, detector.get("follow_up_matches", {}), lost),
+    }
+
+
+def trace_directories(candidate_path):
     parent = candidate_path.with_suffix(".model-io")
     reports = [path for path in parent.glob("*/index.html") if within(path, OUTPUTS)]
-    return max(reports, key=lambda path: path.stat().st_mtime).parent if reports else None
+    return [path.parent for path in sorted(reports, key=lambda path: path.stat().st_mtime)]
+
+
+def trace_directory(candidate_path):
+    traces = trace_directories(candidate_path)
+    return traces[-1] if traces else None
 
 
 def trace_asset(path):
@@ -263,6 +436,88 @@ def trace_asset(path):
 
 def trace_url(path):
     return "/trace/" + quote(path.relative_to(OUTPUTS).as_posix())
+
+
+def trace_attachment(folder, name, suffixes):
+    if not isinstance(name, str) or Path(name).name != name:
+        return None
+    path = folder / name
+    if path.suffix.lower() in suffixes and path.is_file() and within(path, folder) and within(path, OUTPUTS):
+        return path
+    return None
+
+
+def trace_boxes(predictions, key):
+    return [box for item in predictions if isinstance(item, dict)
+            if isinstance(box := item.get(key), list) and len(box) == 4
+            if all(isinstance(value, (int, float)) and isfinite(value) for value in box)]
+
+
+def model_visuals(folder, record):
+    output = record.get("output")
+    inputs = record.get("inputs") or {}
+    fields = output if isinstance(output, dict) else {}
+    names = record.get("output_artifacts") or []
+    images = {}
+    for name in [fields.get("image"), *names]:
+        if path := trace_attachment(folder, name, IMAGE_EXTENSIONS):
+            images[path] = "Output image"
+    result = [{"url": trace_url(path), "label": label} for path, label in images.items()]
+    if (label_map := trace_attachment(folder, fields.get("label_map"), {".npy"})) and label_map_preview_allowed(label_map):
+        result.append({"url": trace_url(label_map) + "?preview=labels", "label": "Segmentation label map"})
+    for key, label in (("source", "Source detections"), ("follow_up", "Follow-up detections")):
+        predictions = fields.get(key + "_predictions")
+        if isinstance(predictions, list) and (path := trace_attachment(folder, inputs.get(key + "_image"), IMAGE_EXTENSIONS)):
+            boxes = [{"box_xyxy_norm": box} for box in trace_boxes(predictions, "box_xyxy_norm")]
+            result.append({"url": trace_url(path), "label": label, "boxes": boxes})
+    if isinstance(output, list) and record.get("stage") == "Grounding DINO":
+        crop = inputs.get("crop_xyxy")
+        path = trace_attachment(folder, inputs.get("image"), IMAGE_EXTENSIONS)
+        if (path and isinstance(crop, list) and len(crop) == 4
+                and all(isinstance(value, (int, float)) and isfinite(value) for value in crop)):
+            width, height = crop[2] - crop[0], crop[3] - crop[1]
+            if width > 0 and height > 0:
+                boxes = [{"box_xyxy_norm": [float(value) / (width if index % 2 == 0 else height)
+                                          for index, value in enumerate(box)]}
+                         for box in trace_boxes(output, "box_xyxy_crop_pixels")]
+                result.append({"url": trace_url(path), "label": "Grounding DINO box proposals", "boxes": boxes})
+    return result
+
+
+def label_map_preview_allowed(path):
+    return (path.is_file() and within(path, OUTPUTS) and path.name.endswith(".output-label-map.npy")
+            and any(parent.name.endswith(".model-io") for parent in path.parents))
+
+
+@lru_cache(maxsize=20)
+def label_map_png(path, modified):
+    import numpy as np
+    from PIL import Image
+
+    labels = np.load(path, mmap_mode="r", allow_pickle=False)
+    if labels.ndim != 2 or not labels.size or labels.size > MAX_IMAGE_PIXELS or labels.dtype.kind not in "iu":
+        raise ValueError("Unsupported label map.")
+    stride = (max(labels.shape) + 799) // 800
+    sampled = labels[::stride, ::stride].astype(np.int64)
+    palette = np.stack([(sampled * channel + offset) % 177 + 54
+                        for channel, offset in ((53, 25), (83, 120), (127, 55))], axis=-1).astype(np.uint8)
+    palette[sampled < 0] = (22, 28, 30)
+    stream = BytesIO()
+    Image.fromarray(palette).save(stream, format="PNG")
+    return stream.getvalue()
+
+
+def model_summary(output):
+    if isinstance(output, str):
+        return " ".join(output.split())[:220]
+    if not isinstance(output, dict):
+        return ""
+    for field in ("scene_summary", "gherkin", "consequence", "reason"):
+        if isinstance(output.get(field), str):
+            return " ".join(output[field].split())[:220]
+    if isinstance(output.get("mr_ids"), list):
+        return ("Retrieved " + ", ".join(map(str, output["mr_ids"])))[:220]
+    return ""
 
 
 def trace_calls(trace, image_id):
@@ -280,7 +535,14 @@ def trace_calls(trace, image_id):
             continue
         if record.get("kind") == "model":
             calls.append({"name": record["stage"], "model": record["model"],
-                          "error": record.get("error", {}).get("message"), "url": trace_url(path)})
+                          "error": record.get("error", {}).get("message"), "url": trace_url(path),
+                          "summary": model_summary(record.get("output")), "visuals": model_visuals(folder, record)})
+        if record.get("stage") == "MR proposal parsing" and calls:
+            outcome = record.get("output") or {}
+            last = calls[-1]
+            if (isinstance(outcome, dict) and outcome.get("status") == "rejected"
+                    and outcome.get("model") == last["model"] and last["name"].startswith("MR generation")):
+                last["rejection"] = outcome.get("reason")
     return calls
 
 
@@ -295,15 +557,29 @@ def save_completion(process, path, metadata, started):
     write_manifest(path, {**metadata, "exitCode": code, "elapsed": int(monotonic() - started)})
 
 
+def run_metadata(candidate):
+    path = candidate.parent / "run.json"
+    try:
+        if within(path, OUTPUTS) and path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def run_date(files, metadata):
+    return metadata.get("createdAt") or max(
+        (file.stat().st_mtime for file in files.values() if file.is_file()), default=0,
+    )
+
+
 def run_history(runs, active_job):
     summaries = []
     for key, files in runs.items():
         candidate = files[""]
-        path = candidate.parent / "run.json"
-        try:
-            meta = json.loads(path.read_text(encoding="utf-8")) if within(path, OUTPUTS) and path.is_file() else {}
-        except (OSError, ValueError):
-            meta = {}
+        meta = run_metadata(candidate)
         active = active_job and key.startswith(active_job["folder"] + "/")
         if active:
             meta.update(active_job)
@@ -323,9 +599,8 @@ def run_history(runs, active_job):
                 counts["inconclusive"] += 1
         trace = trace_directory(candidate)
         summaries.append({"id": key, "images": len(images), "status": status, **counts,
-                          "preset": meta.get("preset"), "limit": meta.get("limit"),
-                          "elapsed": meta.get("elapsed"), "date": meta.get("createdAt") or
-                          max((file.stat().st_mtime for file in files.values() if file.is_file()), default=0),
+                          "preset": meta.get("preset"), "limit": meta.get("limit"), "upload": meta.get("upload"),
+                          "elapsed": meta.get("elapsed"), "date": run_date(files, meta),
                           "log": "/api/run-log?" + urlencode({"id": key})
                           if (candidate.parent / "run.log").is_file() else None,
                           "report": trace_url(trace / "index.html") if trace else None})
@@ -338,7 +613,7 @@ class Workspace(HTTPServer):
     portable = False
     shared_network = None
 
-    def launch(self, preset, limit):
+    def launch(self, preset, limit, upload=None):
         if self.process is not None and self.process.poll() is None:
             raise RuntimeError("A pipeline run is already active.")
         folder = OUTPUTS / "workspace" / uuid4().hex[:12]
@@ -346,9 +621,18 @@ class Workspace(HTTPServer):
             raise RuntimeError("Workspace output folder is outside the artifact directory.")
         folder.mkdir(parents=True)
         snapshot = folder / "config.yaml"
-        shutil.copyfile(ROOT / "config.yaml", snapshot)
+        if upload:
+            import yaml
+
+            config = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))
+            config["mr_generation"]["dataset_root"] = upload.relative_to(ROOT).as_posix()
+            snapshot.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+        else:
+            shutil.copyfile(ROOT / "config.yaml", snapshot)
         manifest = folder / "run.json"
         metadata = {"preset": preset, "limit": limit, "createdAt": time(), "exitCode": None}
+        if upload:
+            metadata["upload"] = upload.name
         write_manifest(manifest, metadata)
         command = (["bash", "scripts/portable.sh", "run"] if self.portable
                    else [sys.executable, "-u", "main.py"])
@@ -432,7 +716,8 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(route.query)
         if route.path == "/api/runs":
             runs = run_index()
-            self.send_json({"runs": list(runs), "job": self.server.job(),
+            ordered_runs = sorted(runs, key=lambda key: run_date(runs[key], run_metadata(runs[key][""])), reverse=True)
+            self.send_json({"runs": ordered_runs, "job": self.server.job(),
                             "canLaunch": self.local_request(), "presets": PRESET_NAMES, "reports": {
                 key: trace_url(trace / "index.html") for key, files in runs.items()
                 if (trace := trace_directory(files[""])) is not None
@@ -462,7 +747,12 @@ class Handler(BaseHTTPRequestHandler):
             if preset not in PRESETS:
                 self.send_error(400)
                 return
-            self.send_json({**readiness(preset, self.server.portable),
+            try:
+                upload = uploaded_dataset(query.get("upload", [None])[0])
+            except ValueError as error:
+                self.send_json({"error": str(error)}, 400)
+                return
+            self.send_json({**readiness(preset, self.server.portable, upload),
                             "running": self.server.active_job() is not None})
             return
         if route.path == "/api/run":
@@ -474,18 +764,30 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route.path == "/api/calls":
             files = run_index().get(query.get("id", [""])[0])
-            self.send_json(trace_calls(trace_directory(files[""]), query.get("image", [""])[0])
+            image_id = query.get("image", [""])[0]
+            self.send_json([call for trace in trace_directories(files[""]) for call in trace_calls(trace, image_id)]
                            if files else [])
             return
-        if route.path in ASSETS:
+        if route.path == "/" and ("run" in query or "case" in query):
+            path = ROOT / "ui" / "index.html"
+        elif route.path in ASSETS:
             path = ROOT / "ui" / ASSETS[route.path]
         elif route.path == "/image":
             path = (ROOT / query.get("path", [""])[0]).resolve()
-            if not path.is_relative_to(ROOT) or not readable_image(path):
+            if (not path.is_relative_to(ROOT) or not readable_image(path)
+                    or (within(path, OUTPUTS / "screenshots") and not self.local_request())):
                 self.send_error(404)
                 return
         elif route.path.startswith("/trace/"):
             path = (OUTPUTS / unquote(route.path.removeprefix("/trace/"))).resolve()
+            if query.get("preview") == ["labels"] and label_map_preview_allowed(path):
+                try:
+                    png = label_map_png(path, path.stat().st_mtime_ns)
+                except (ImportError, OSError, ValueError):
+                    self.send_error(404)
+                else:
+                    self.respond(png, "image/png")
+                return
             if not trace_asset(path):
                 self.send_error(404)
                 return
@@ -499,19 +801,33 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_request() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
             self.send_error(403)
             return
-        if self.path != "/api/run":
+        if self.path not in {"/api/run", "/api/upload", "/api/screenshot"}:
             self.send_error(404)
             return
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if self.headers.get_content_type() != "application/json" or not 0 < length <= 1024:
-                raise ValueError
+            if self.path == "/api/screenshot":
+                if not 0 < length <= MAX_IMAGE_BYTES or self.headers.get_content_type() not in IMAGE_TYPES:
+                    raise ValueError("Paste a PNG, JPEG, or WebP screenshot up to 10 MB.")
+                self.send_json({"screenshot": save_screenshot(self.rfile.read(length))}, 201)
+                return
+            maximum = 4 * ((MAX_IMAGE_BYTES + 2) // 3) + 6 * MAX_LABEL_BYTES + 128 if self.path == "/api/upload" else 1024
+            if self.headers.get_content_type() != "application/json" or not 0 < length <= maximum:
+                raise ValueError("The request is empty, too large, or in an unsupported format.")
             data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError("Expected an object with the request fields.")
+            if self.path == "/api/upload":
+                self.send_json({"upload": save_upload(data)}, 201)
+                return
             preset, limit = data["preset"], data["limit"]
             if not isinstance(preset, str) or preset not in PRESETS or type(limit) is not int or not 1 <= limit <= 100:
-                raise ValueError
-            self.server.launch(preset, limit)
-        except (ValueError, TypeError, KeyError):
+                raise ValueError("Choose a pipeline and an image limit from 1 to 100.")
+            upload = uploaded_dataset(data.get("upload"))
+            self.server.launch(preset, 1 if upload else limit, upload)
+        except ValueError as error:
+            self.send_json({"error": str(error)}, 400)
+        except (TypeError, KeyError):
             self.send_json({"error": "Choose a pipeline and an image limit from 1 to 100."}, 400)
         except RuntimeError as error:
             self.send_json({"error": str(error)}, 409)

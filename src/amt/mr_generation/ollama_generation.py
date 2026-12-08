@@ -10,9 +10,9 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
+from .generation_schema import generation_schema
 from .model_io import model_call, trace_result
 from .prompt_builder import (
-    OUTPUT_SCHEMA,
     SCENE_SCHEMA,
     build_messages,
     build_retrieval_messages,
@@ -98,11 +98,19 @@ class OllamaStages:
     def generate_candidates(self, image: TestImage, context: str, refs: MRReferences,
                             selected_entries: dict[str, str], *,
                             single_candidate: bool = False, release_model: bool = False,
-                            history: list[dict] | None = None) -> list[CandidateMR]:
+                            history: list[dict] | None = None,
+                            prefer_automatic_oracle: bool = False) -> list[CandidateMR]:
         examples = "\n\n".join(selected_entries.values())
         messages = build_messages(image, context, refs, examples, single_candidate=single_candidate, history=history)
-        schema = CandidateMR.model_json_schema() if single_candidate else OUTPUT_SCHEMA
+        if prefer_automatic_oracle:
+            messages[0]["content"] += (
+                "\nFor this detector run, use constant borders for rotations and translations to avoid copying "
+                "objects. Use clip_and_keep for crops to label all visible parts of annotated objects."
+            )
+        schema = generation_schema(image, single_candidate=single_candidate,
+                                   prefer_automatic_oracle=prefer_automatic_oracle)
         base_messages = messages
+        rejections = []
         for attempt in range(1, self.generation_max_attempts + 1):
             response = self._chat(
                 messages, schema, temperature=0.4, release_model=release_model,
@@ -128,14 +136,26 @@ class OllamaStages:
                              "model": self.model, "reason": str(exc)})
                 if attempt == self.generation_max_attempts:
                     raise ValueError(f"Invalid MR candidates from {self.model} after {attempt} attempts: {exc}") from exc
-                messages = [*base_messages, {"role": "user", "content": (
-                    f"The proposal failed validation: {exc}\n"
-                    "Generate a corrected proposal. Return only the structured JSON object."
-                )}]
+                reason = str(exc)[:800]
+                if reason not in rejections:
+                    rejections.append(reason)
+                issues = "\n".join(f"- {issue}" for issue in rejections)
+                messages = [
+                    *base_messages,
+                    {"role": "assistant", "content": response[:4000]},
+                    {"role": "user", "content": (
+                        f"Validation issues to correct:\n{issues}\n"
+                        "Return corrected JSON in the requested schema. For a targeted edit, copy an exact instance_ref "
+                        "from this image. Use the fields for the chosen operation and omit class_id."
+                    )},
+                ]
 
     def select_candidate(self, messages: list[dict], candidate_ids: list[str]) -> SelectionDecision:
         schema = SelectionDecision.model_json_schema()
-        schema["properties"]["selected_candidate_id"]["enum"] = [*candidate_ids, None]
+        null_choice = {"type": "null"}
+        schema["properties"]["selected_candidate_id"] = {"anyOf": [
+            {"type": "string", "enum": candidate_ids}, null_choice,
+        ]} if candidate_ids else null_choice
         response = self._chat(
             messages, schema, encoded_image=None, temperature=0.0, stage="MR selection",
             release_model=True, think=False,

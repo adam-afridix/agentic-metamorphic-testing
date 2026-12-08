@@ -2,6 +2,9 @@ const byId = (id) => document.getElementById(id);
 const run = byId("run");
 const mask = byId("mask");
 const boxes = byId("boxes");
+const misses = byId("misses");
+const imagePreview = byId("image-preview");
+const previewContent = byId("image-preview-content");
 const palette = getComputedStyle(document.documentElement);
 const overlayColor = (variable) => palette.getPropertyValue(variable).trim();
 const locationState = new URLSearchParams(location.search);
@@ -27,11 +30,17 @@ let previousDockCase;
 let recentOutcomeTimer;
 let renderedVerdict;
 let connectedModel;
+let hubCase;
+let showHubSource = false;
 const cardContent = new WeakMap();
 
 const editStages = ["segmentation", "code", "flux", "instruct"];
 const validationStages = ["scenario-alignment", "clip-validation", "manipulation-verification", "logical-alignment", "validation-summary"];
 const detectionStages = ["flux-box-proposals", "reviewed-follow-up", "detector-tests"];
+const pipelineSteps = [
+  ["source", "Source"], ["scene", "Scene analysis"], ["generate", "MR generation"],
+  ["select", "MR selection"], ["edit", "Image edit"], ["validate", "Validation"], ["detect", "YOLO test"],
+];
 const statuses = {
   pass: ["Passed", "positive"], fail: ["Failed", "negative"],
   error: ["Error", "negative"], ready: ["Ready", "positive"],
@@ -41,6 +50,9 @@ const statuses = {
   violated: ["Violated", "negative"], inconclusive: ["Inconclusive", "review"],
   needs_review: ["Needs review", "review"], stale_validation: ["Stale validation", "review"],
   no_selection: ["No selection", "review"],
+  pending: ["Awaiting checks", "live"], awaiting_detector: ["Waiting for YOLO", "live"],
+  testing: ["Testing", "live"], skipped: ["Skipped", "neutral"],
+  not_tested: ["Not tested", "neutral"],
 };
 const stopStatuses = new Set(["error", "fail", "needs_review", "no_selection", "stale_validation"]);
 
@@ -77,6 +89,38 @@ function stoppingStage(current) {
   return stopped.findLast(({ key }) => key !== "validation-summary") || stopped.at(-1);
 }
 
+function detectorStatus(current) {
+  if (current?.detector?.status) return current.detector.status;
+  if (stoppingStage(current)) return "skipped";
+  if (!current || selectedRun !== jobRun || job?.exitCode !== null || job.preset !== "full") return "not_tested";
+  if (progress?.imageId === current.id && /YOLO/i.test(progress.stage || "")) return "testing";
+  return current.quality?.status === "pass" ? "awaiting_detector" : "pending";
+}
+
+function detectorMark(node, status) {
+  if (status === "satisfied") {
+    node.dataset.symbol = "✓";
+    node.dataset.mark = "pass";
+  } else if (status === "potential_violation" || status === "violated") {
+    node.dataset.symbol = "×";
+    node.dataset.mark = "fail";
+  } else {
+    node.dataset.symbol = ["pending", "awaiting_detector", "testing"].includes(status) ? "…"
+      : ["inconclusive", "error", "stale_validation"].includes(status) ? "!" : "–";
+    node.dataset.mark = node.dataset.symbol === "!" ? "review" : "neutral";
+  }
+}
+
+function detectorBadge(node, status) {
+  const [label, tone] = statuses[status] || [status, "neutral"];
+  node.dataset.tone = status === "error" ? "review" : tone;
+  node.classList.add("detector-badge");
+  const mark = element("i", "detector-mark");
+  mark.setAttribute("aria-hidden", "true");
+  detectorMark(mark, status);
+  node.replaceChildren(mark, element("span", "", label));
+}
+
 function finishedOutcome(current) {
   if (current.detector?.status) return current.detector.status;
   const stopped = stoppingStage(current);
@@ -107,29 +151,36 @@ async function request(path, options) {
 function updateUrl() {
   const params = new URLSearchParams();
   if (selectedRun) params.set("run", selectedRun);
-  if (selectedCase && !followLive) params.set("case", selectedCase);
+  const followingActiveRun = followLive && selectedRun === jobRun && job?.exitCode === null;
+  if (selectedCase && !followingActiveRun) params.set("case", selectedCase);
   history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : ""));
 }
 
-function renderImage(area, url, label, missing, predictions, color) {
-  const key = JSON.stringify([url, label, missing, predictions]);
+function renderImage(area, url, label, missing, predictions, color, missed) {
+  const key = JSON.stringify([url, label, missing, predictions, missed]);
   if (area.dataset.render === key) return;
   area.dataset.render = key;
   if (!url) {
     area.replaceChildren(element("span", "", missing));
     return;
   }
-  const link = element("a");
-  link.href = url;
-  link.target = "_blank";
-  link.rel = "noopener";
+  const layer = element(area === previewContent ? "div" : "button", "image-layer");
+  if (area !== previewContent) {
+    layer.type = "button";
+    layer.setAttribute("aria-label", `Enlarge ${label}`);
+    layer.addEventListener("click", () => {
+      byId("image-preview-title").textContent = label;
+      renderImage(previewContent, url, label, missing, predictions, color, missed);
+      imagePreview.showModal();
+    });
+  }
   const image = new Image();
   image.alt = label;
-  link.append(image);
+  layer.append(image);
   image.addEventListener("error", () => {
     if (area.dataset.render === key) area.replaceChildren(element("span", "", "Image unavailable"));
   });
-  if (predictions?.length) {
+  if (predictions?.length || missed?.length) {
     image.addEventListener("load", () => {
       const canvas = document.createElement("canvas");
       canvas.width = image.naturalWidth;
@@ -137,30 +188,113 @@ function renderImage(area, url, label, missing, predictions, color) {
       canvas.setAttribute("aria-hidden", "true");
       const context = canvas.getContext("2d");
       context.lineWidth = Math.max(2, canvas.width / 350);
-      context.strokeStyle = color;
-      for (const prediction of predictions) {
-        const box = prediction.box_xyxy_norm;
-        if (box?.length !== 4 || !box.every(Number.isFinite)) continue;
-        const [x1, y1, x2, y2] = box;
-        context.strokeRect(x1 * canvas.width, y1 * canvas.height,
-          (x2 - x1) * canvas.width, (y2 - y1) * canvas.height);
+      const ordinaryMisses = (missed || []).filter((box) => !box.edit_failure);
+      const editFailures = (missed || []).filter((box) => box.edit_failure);
+      for (const [items, stroke] of [[predictions, color], [ordinaryMisses, overlayColor("--missed-overlay")],
+        [editFailures, overlayColor("--edit-failure-overlay")]]) {
+        context.strokeStyle = stroke;
+        for (const { box_xyxy_norm: box } of items || []) {
+          if (box?.length !== 4 || !box.every(Number.isFinite)) continue;
+          const [x1, y1, x2, y2] = box;
+          context.strokeRect(x1 * canvas.width, y1 * canvas.height,
+            (x2 - x1) * canvas.width, (y2 - y1) * canvas.height);
+        }
       }
-      link.append(canvas);
+      layer.append(canvas);
     });
   }
   image.src = url;
-  area.replaceChildren(link);
+  area.replaceChildren(layer);
 }
 
 function groupFor(stage) {
   if (!stage) return null;
   if (/yolo|grounding dino/i.test(stage)) return "detect";
   if (/alignment|validation|verification|clip|coherence|difference detection|logical/i.test(stage)) return "validate";
-  if (/oneformer|segmentation|flux|instructpix|code transform|generation and editing reuse/i.test(stage)) return "edit";
+  if (/oneformer|segmentation|flux|instructpix|code transform|horizontal flip fallback|generation and editing reuse/i.test(stage)) return "edit";
   if (/selection|selected mr/i.test(stage)) return "select";
-  if (/mr retrieval|generat|scene description/i.test(stage)) return "generate";
+  if (/scene description/i.test(stage)) return "scene";
+  if (/mr retrieval|generat/i.test(stage)) return "generate";
   if (/visdrone input/i.test(stage)) return "source";
   return null;
+}
+
+function groupForRecord(key) {
+  if (key === "candidates") return "generate";
+  if (key === "selection") return "select";
+  if (editStages.includes(key)) return "edit";
+  if (validationStages.includes(key)) return "validate";
+  if (detectionStages.includes(key)) return "detect";
+  return "";
+}
+
+function appliedMrLabel(current) {
+  const detector = current.detector;
+  if (detector?.test_route === "horizontal_flip_fallback" && current.followUp) {
+    return "Code edit · Horizontal flip (fallback)";
+  }
+  const edit = current.stages?.find(({ key, record }) =>
+    ["code", "flux", "instruct"].includes(key) && ["executed", "edited"].includes(record.status));
+  if (!edit) return "";
+  const type = { code: "Code edit", flux: "FLUX Fill", instruct: "InstructPix2Pix" }[edit.key];
+  const operation = edit.record.operation || edit.record.parameters?.operation || current.mr?.parameters?.operation;
+  return operation ? `${type} · ${operation[0].toUpperCase()}${operation.slice(1).replaceAll("_", " ")}` : type;
+}
+
+function renderPipelineSteps(current, live) {
+  const steps = byId("pipeline-steps");
+  const active = live?.running ? groupFor(live.stage) : null;
+  const items = pipelineSteps.map(([id, label]) => {
+    const records = (current?.stages || []).filter(({ key }) => groupForRecord(key) === id);
+    const calls = modelCalls.filter(({ name }) => groupFor(name) === id);
+    const hasDetails = Boolean(records.length || calls.length);
+    let status = current ? "No record" : "—";
+    let tone = "neutral";
+    if (id === active) {
+      status = liveLabel(live);
+      tone = "live";
+    } else if (id === "source" && current?.original) {
+      status = "Loaded";
+      tone = "positive";
+    } else if (id === "edit" && current?.detector?.test_route === "horizontal_flip_fallback" && current.followUp) {
+      status = "Flip fallback";
+      tone = "review";
+    } else {
+      const record = (id === "detect" ? current?.detector : records.at(-1)?.record);
+      if (record) {
+        [status, tone] = statuses[record.status] || ["Recorded", "neutral"];
+      } else if (calls.length) {
+        [status, tone] = calls.at(-1).error ? statuses.error : ["Recorded", "positive"];
+      } else if (live?.running) {
+        status = "Waiting";
+      }
+    }
+    return { id, label, status, tone, hasDetails };
+  });
+  const key = JSON.stringify(items);
+  if (steps.dataset.render === key) return;
+  steps.dataset.render = key;
+  steps.replaceChildren(...items.map(({ id, label, status, tone, hasDetails }) => {
+    const item = element("li");
+    const step = element(hasDetails ? "button" : "span", "pipeline-step");
+    step.dataset.tone = tone;
+    step.dataset.group = id;
+    if (id === active) step.setAttribute("aria-current", "step");
+    step.append(element("strong", "", label), element("small", "", status));
+    if (hasDetails) {
+      step.type = "button";
+      step.addEventListener("click", () => {
+        const card = [...byId("stages").querySelectorAll("details[data-group]")]
+          .filter((entry) => entry.dataset.group === id).at(-1);
+        if (!card) return;
+        card.open = true;
+        card.focus({ preventScroll: true });
+        card.scrollIntoView({ block: "nearest" });
+      });
+    }
+    item.append(step);
+    return item;
+  }));
 }
 
 function drawActiveLink() {
@@ -250,7 +384,9 @@ function renderModelNodes(live) {
     if (!node) {
       node = element("button", "orbit-node");
       node.type = "button";
-      node.append(element("strong", "", modelLabel(id)), element("small"));
+      const face = element("span", "orbit-node-face");
+      face.append(element("strong", "", modelLabel(id)), element("small"));
+      node.append(face);
       node.addEventListener("click", () => {
         const cards = [...byId("stages").querySelectorAll("details[data-model]")];
         const card = cards.findLast((item) => item.dataset.model === key);
@@ -266,10 +402,12 @@ function renderModelNodes(live) {
     node.style.left = x + "%";
     node.style.top = y + "%";
     node.style.setProperty("--card-width", width + "%");
-    node.dataset.state = active ? "live" : call?.error ? "error" : call ? "recorded" : "idle";
+    node.style.setProperty("--node-tilt", x < 50 ? "12deg" : "-12deg");
+    node.dataset.state = active ? "live" : call?.error || call?.rejection ? "error" : call ? "recorded" : "idle";
     node.title = [id, ...roles].join(" · ");
     node.disabled = !call;
-    node.lastElementChild.textContent = active ? liveLabel(live) : call?.error ? "Call error" : call ? "Called" : roles[0] || "Idle";
+    node.querySelector("small").textContent = active ? liveLabel(live) : call?.error ? "Call error"
+      : call?.rejection ? "Proposal rejected" : call ? "Called" : roles[0] || "Idle";
     if (active) activeModelNode = node;
   }
 }
@@ -277,8 +415,21 @@ new ResizeObserver(drawActiveLink).observe(byId("orbit"));
 
 function renderHubImage(current) {
   const hub = byId("hub-image");
-  const currentImage = current?.followUp || current?.original;
-  const key = JSON.stringify([selectedRun, current?.id, currentImage]);
+  const caseKey = JSON.stringify([selectedRun, current?.id]);
+  if (hubCase !== caseKey) {
+    hubCase = caseKey;
+    showHubSource = false;
+  }
+  const paired = Boolean(current?.original && current?.followUp);
+  const showingFollowUp = Boolean(current?.followUp && (!showHubSource || !paired));
+  const currentImage = showingFollowUp ? current.followUp : current?.original;
+  const swap = byId("swap-hub-image");
+  swap.hidden = !paired;
+  swap.textContent = showingFollowUp ? "Show source" : "Show follow-up";
+  byId("hub").dataset.paired = String(paired);
+  const fallback = current?.detector?.test_route === "horizontal_flip_fallback";
+  byId("hub-title").textContent = showingFollowUp ? (fallback ? "Horizontal flip" : "Follow-up image") : "Source image";
+  const key = JSON.stringify([caseKey, currentImage, showingFollowUp]);
   if (hub.dataset.render === key) return;
   hub.dataset.render = key;
   if (!currentImage) {
@@ -286,12 +437,12 @@ function renderHubImage(current) {
     return;
   }
   const image = new Image();
-  image.alt = current.followUp ? "Follow-up image at the current pipeline step" : "Original image at the current pipeline step";
+  image.alt = showingFollowUp ? "Follow-up image at the current pipeline step" : "Original image at the current pipeline step";
   image.addEventListener("load", () => {
     if (hub.dataset.render !== key) return;
     const previous = hub.querySelector("img:not(.image-outgoing)");
     const wipe = previous && hub.dataset.case === current.id && hub.dataset.run === selectedRun
-      && previous.getAttribute("src") === current.original && current.followUp;
+      && previous.getAttribute("src") === current.original && showingFollowUp;
     hub.dataset.case = current.id;
     hub.dataset.run = selectedRun;
     hub.replaceChildren(image);
@@ -313,8 +464,8 @@ function renderHubImage(current) {
 function renderOrbit(current, live) {
   renderModelNodes(live);
   renderHubImage(current);
+  renderPipelineSteps(current, live);
   byId("pipeline-id").textContent = current?.id || "No image selected";
-  byId("hub-title").textContent = current?.followUp ? "Follow-up image" : "Source image";
   const liveCaption = byId("hub-stage");
   liveCaption.textContent = live?.model ? modelLabel(live.model)
     : live?.stage || current?.stages.at(-1)?.name || "Select a case to inspect";
@@ -333,7 +484,8 @@ function renderOutputs(current, live) {
   const stages = current?.stages || [];
   const active = live?.running ? live : null;
   const caseKey = JSON.stringify([selectedRun, current?.id]);
-  const key = JSON.stringify([caseKey, stages, modelCalls, current?.mask, current?.followUp, active?.stage, active?.model]);
+  const key = JSON.stringify([caseKey, stages, modelCalls, current?.mask, current?.followUp,
+    current?.missedBoxes, current?.oneFormerMissed, active?.stage, active?.model]);
   if (lastStageRender === key) return;
   const container = byId("stages");
   const sameCase = container.dataset.case === caseKey;
@@ -342,14 +494,31 @@ function renderOutputs(current, live) {
   lastStageRender = key;
   container.dataset.case = caseKey;
   const stop = stoppingStage(current);
-  const cards = stages.map(({ key, name, record }) => {
+  const cards = stages.map(({ key, name, record, image }) => {
     const card = element("details", "surface stage-card");
     card.dataset.key = key;
-    card.dataset.group = key === "candidates" ? "generate" : key === "selection" ? "select"
-      : editStages.includes(key) ? "edit" : validationStages.includes(key) ? "validate"
-      : detectionStages.includes(key) ? "detect" : "";
+    card.dataset.group = groupForRecord(key);
     const isStop = stop?.key === key;
-    card.open = previous.get(key)?.open || false;
+    const primaryEdit = ["code", "flux", "instruct"].includes(key);
+    const fallback = current.detector?.test_route === "horizontal_flip_fallback";
+    const url = key === "segmentation" ? current.mask : image || (primaryEdit && !fallback ? current.followUp : null);
+    const visuals = url ? [{ url, label: key === "segmentation" ? "Edit mask" : "Edited image" }] : [];
+    if (key === "segmentation" && current.original && current.oneFormerMissed?.length) {
+      visuals.push({ url: current.original, label: "Target OneFormer could not match", missed: current.oneFormerMissed });
+    }
+    if (key === "detector-tests") {
+      if (current.original && Array.isArray(record.source_predictions)) {
+        visuals.push({ url: current.original, label: "Source detections", boxes: record.source_predictions,
+          missed: current.missedBoxes?.source });
+      }
+      if (current.followUp && Array.isArray(record.follow_up_predictions)) {
+        const label = record.test_route === "horizontal_flip_fallback" ? "Follow-up detections · horizontal flip"
+          : "Follow-up detections";
+        visuals.push({ url: current.followUp, label, boxes: record.follow_up_predictions,
+          missed: current.missedBoxes?.followUp });
+      }
+    }
+    card.open = previous.get(key)?.open ?? Boolean(visuals.length);
     card.tabIndex = -1;
     const summary = element("summary", "", name);
     const status = element("span", "badge");
@@ -362,15 +531,17 @@ function renderOutputs(current, live) {
       if (typeof note === "string") summary.append(element("span", "stop-reason", note));
     }
     card.append(summary);
+    appendJourneyVisuals(card, visuals);
     if (!isStop && typeof note === "string") card.append(element("p", "muted", note));
-    const url = key === "segmentation" ? current.mask : ["code", "flux", "instruct"].includes(key) ? current.followUp : null;
-    if (url) {
-      const preview = element("div", "image");
-      renderImage(preview, url, name, "No image recorded");
-      card.append(preview);
+    const payload = element("pre", "", JSON.stringify(record, null, 2));
+    if (visuals.length) {
+      const recordDetails = element("details", "journey-record");
+      recordDetails.append(element("summary", "", "Recorded data"), payload);
+      card.append(recordDetails);
+    } else {
+      card.append(payload);
     }
-    card.append(element("pre", "", JSON.stringify(record, null, 2)));
-    cardContent.set(card, JSON.stringify([record, url, isStop]));
+    cardContent.set(card, JSON.stringify([record, visuals, isStop]));
     return card;
   });
   for (const call of modelCalls) {
@@ -378,20 +549,37 @@ function renderOutputs(current, live) {
     card.dataset.key = call.url;
     card.dataset.model = call.model ? modelKey(call.model) : "";
     card.dataset.group = groupFor(call.name);
-    card.open = previous.get(card.dataset.key)?.open || false;
+    const visuals = call.visuals || [];
+    card.open = previous.get(card.dataset.key)?.open ?? Boolean(visuals.length);
     card.tabIndex = -1;
-    const summary = element("summary", "", call.name);
-    if (call.error) {
+    const title = call.name.replace(/ for [\w-]+(?= \(attempt )/, "");
+    const summary = element("summary", "", /^MR generation/i.test(title) && call.model
+      ? modelLabel(call.model) + " · " + title : title);
+    if (call.error || call.rejection) {
       const status = element("span", "badge");
       badge(status, "error");
+      if (call.rejection) status.textContent = "Rejected";
       summary.append(" ", status);
     }
     const link = element("a", "", "Open recorded inputs and output ↗");
     link.href = call.url;
     link.target = "_blank";
     link.rel = "noopener";
-    card.append(summary, element("p", "muted", call.model), link);
+    const preview = call.rejection || call.summary;
+    if (!visuals.length && preview) {
+      const excerpt = element("span", call.rejection ? "journey-summary journey-rejection" : "journey-summary", preview);
+      summary.append(excerpt);
+    }
+    card.append(summary);
+    appendJourneyVisuals(card, visuals);
+    if (call.model) {
+      const model = element("p", "muted", modelLabel(call.model));
+      model.title = call.model;
+      card.append(model);
+    }
+    card.append(link);
     if (call.error) card.append(element("p", "muted", call.error));
+    if (call.rejection) card.append(element("p", "journey-rejection", call.rejection));
     cardContent.set(card, JSON.stringify(call));
     const firstStage = cards.findIndex((item) => item.dataset.group === card.dataset.group
       && !item.classList.contains("model-step"));
@@ -435,26 +623,51 @@ function renderOutputs(current, live) {
   container.scrollTop = followOutputs ? container.scrollHeight : scroll;
 }
 
+function appendJourneyVisuals(card, visuals) {
+  for (const { url, label, boxes, missed } of visuals) {
+    const figure = element("figure", "journey-visual");
+    const image = element("div", "image");
+    const color = overlayColor(label === "Grounding DINO box proposals" ? "--source-overlay" : "--prediction-overlay");
+    renderImage(image, url, label, "Image unavailable", boxes, color, missed);
+    figure.append(image, element("figcaption", "", label));
+    card.append(figure);
+  }
+}
+
 function renderCase() {
   const live = progress && selectedCase === progress.imageId ? progress : null;
   const saved = cases.find(({ id }) => id === selectedCase);
   const current = live ? { id: live.imageId, original: live.original, stages: [], ...saved } : saved;
   const detector = current?.detector;
+  const fallback = detector?.test_route === "horizontal_flip_fallback";
   mask.parentElement.hidden = !current?.mask;
   boxes.parentElement.hidden = !detector?.source_predictions && !detector?.follow_up_predictions;
-  renderImage(byId("original"), current?.original, "Original VisDrone image", "No source image recorded",
-    boxes.checked && detector?.source_predictions, overlayColor("--source-overlay"));
+  misses.parentElement.hidden = !current?.missedBoxes?.source.length && !current?.missedBoxes?.followUp.length;
+  renderImage(byId("original"), current?.original, "Original source image", "No source image recorded",
+    boxes.checked && detector?.source_predictions, overlayColor("--prediction-overlay"),
+    misses.checked && current?.missedBoxes?.source);
   const showMask = mask.checked && current?.mask;
   byId("follow-up").classList.toggle("mask-preview", Boolean(showMask));
-  renderImage(byId("follow-up"), showMask || current?.followUp, showMask ? "Prepared edit mask" : "Follow-up image",
+  const followUpLabel = fallback ? "Horizontal-flip fallback image" : "Follow-up image";
+  renderImage(byId("follow-up"), showMask || current?.followUp, showMask ? "Prepared edit mask" : followUpLabel,
     "No follow-up recorded", !showMask && boxes.checked && detector?.follow_up_predictions,
-    overlayColor("--follow-overlay"));
+    overlayColor("--prediction-overlay"), !showMask && misses.checked && current?.missedBoxes?.followUp);
   badge(byId("quality"), current?.quality?.status, "Not recorded");
-  badge(byId("detector"), detector?.status, "Not tested");
+  const outcome = detectorStatus(current);
+  detectorBadge(byId("detector"), outcome);
+  const mark = byId("follow-verdict");
+  mark.hidden = !(current?.followUp && !showMask && ["satisfied", "potential_violation", "violated"].includes(outcome));
+  if (!mark.hidden) {
+    detectorMark(mark, outcome);
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", statuses[outcome][0]);
+    mark.title = statuses[outcome][0];
+  }
   const stopped = stoppingStage(current);
   const reason = detector?.reason || current?.quality?.reason
     || stopped?.record.reason || stopped?.record.error;
-  byId("verdict-reason").textContent = typeof reason === "string" ? reason : "";
+  byId("verdict-reason").textContent = typeof reason === "string"
+    ? (fallback ? `Horizontal-flip fallback · ${reason}` : reason) : "";
   byId("verdict-reason").hidden = !byId("verdict-reason").textContent;
   const verdictCard = byId("verdict-card");
   const caseId = JSON.stringify([selectedRun, current?.id]);
@@ -474,7 +687,8 @@ function renderDock() {
     ? [...cases, { id: progress.imageId }] : cases;
   const outcomes = new Map(historyCases.map((current) => [current.id, finishedOutcome(current)]));
   const key = JSON.stringify([selectedRun, selectedCase, expandedResult, progress?.imageId,
-    historyCases.map(({ id, detector, quality }) => [id, detector?.status, quality?.status, outcomes.get(id)])]);
+    historyCases.map((current) =>
+      [current.id, detectorStatus(current), current.quality?.status, outcomes.get(current.id), appliedMrLabel(current)])]);
   if (lastDockRender === key) return;
   lastDockRender = key;
   const handoff = previousResultsRun === selectedRun && previousDockCase !== selectedCase && followLive;
@@ -494,11 +708,12 @@ function renderDock() {
   const focusInTrack = track.contains(focused);
   const rows = [];
   const steps = [];
-  for (const [index, { id, detector, quality }] of historyCases.entries()) {
+  for (const [index, current] of historyCases.entries()) {
+    const { id, detector } = current;
     const imageLabel = `Image ${String(index + 1).padStart(2, "0")}`;
     const live = id === progress?.imageId;
-    const status = detector?.status ? statuses[detector.status]?.[0] || detector.status
-      : live && !outcomes.get(id) ? "Running" : "Not tested";
+    const outcomeStatus = detectorStatus(current);
+    const status = statuses[outcomeStatus]?.[0] || outcomeStatus;
     const arrived = arrivals.get(id);
     const row = element("div", "result-row");
     const trigger = element("button", "result-trigger");
@@ -508,12 +723,7 @@ function renderDock() {
     trigger.setAttribute("aria-expanded", String(expanded));
     if (id === selectedCase) trigger.setAttribute("aria-controls", "case-evidence");
     const outcome = element("span", "badge");
-    if (status === "Running") {
-      outcome.dataset.tone = "live";
-      outcome.textContent = status;
-    } else {
-      badge(outcome, detector?.status, "Not tested");
-    }
+    detectorBadge(outcome, outcomeStatus);
     if (arrived) {
       row.dataset.tone = statuses[arrived]?.[1] || "neutral";
       row.classList.add("verdict-arrival");
@@ -521,7 +731,11 @@ function renderDock() {
     }
     const chevron = element("span", "result-chevron", expanded ? "▾" : "›");
     chevron.setAttribute("aria-hidden", "true");
-    trigger.append(element("strong", "", imageLabel), outcome, chevron);
+    const title = element("span", "result-title");
+    title.append(element("strong", "", imageLabel));
+    const mrLabel = appliedMrLabel(current);
+    if (mrLabel) title.append(element("small", "result-mr", mrLabel));
+    trigger.append(title, outcome, chevron);
     trigger.addEventListener("click", () => {
       if (id === selectedCase && expandedResult === id) {
         expandedResult = "";
@@ -538,12 +752,7 @@ function renderDock() {
       const subtitle = element("p", "result-source", id);
       const comparison = element("div", "result-evidence");
       const comparisonStatus = element("span", "badge evidence-verdict");
-      if (detector?.status) {
-        badge(comparisonStatus, detector.status, "Not tested");
-      } else {
-        badge(comparisonStatus, quality?.status, live ? "Running" : "Not tested");
-        if (quality?.status) comparisonStatus.textContent = "Validation " + comparisonStatus.textContent.toLowerCase();
-      }
+      detectorBadge(comparisonStatus, outcomeStatus);
       comparison.append(subtitle, evidence, comparisonStatus);
       row.append(comparison);
     }
@@ -721,6 +930,11 @@ byId("follow").addEventListener("click", async () => {
 });
 mask.addEventListener("change", renderCase);
 boxes.addEventListener("change", renderCase);
+misses.addEventListener("change", renderCase);
+byId("swap-hub-image").addEventListener("click", () => {
+  showHubSource = !showHubSource;
+  renderCase();
+});
 refresh();
 request("/api/models").then((models) => {
   configuredModels = models;

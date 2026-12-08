@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101112">
+  <title>Metamorph</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/home.js" defer></script>
+</head>
+<body class="home">
+  <header class="home-header"><a href="/workspace">Open workspace</a></header>
+  <main class="home-main">
+    <span class="brand-icon home-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <h1>Metamorph</h1>
+    <p class="home-description">Metamorphic testing for object detection</p>
+    <form id="upload-form" class="upload-form" aria-describedby="upload-help">
+      <label class="upload-image" id="drop-area" for="image-file">
+        <span class="upload-symbol" aria-hidden="true">+</span>
+        <span id="image-name">Choose an image</span>
+        <input id="image-file" type="file" accept="image/jpeg,image/png,image/webp" required>
+        <img id="upload-preview" alt="Selected source image" hidden>
+      </label>
+      <div class="upload-actions">
+        <label class="upload-labels" for="label-file">
+          <span id="label-name">Add YOLO labels</span>
+          <input id="label-file" type="file" accept=".txt,text/plain" required>
+        </label>
+        <button id="upload-submit" class="primary" type="submit" disabled>Continue</button>
+      </div>
+      <p id="upload-help" class="home-help">JPG, PNG or WebP up to 10 MB, with its VisDrone YOLO label file (.txt).</p>
+    </form>
+    <p id="upload-status" class="home-status" role="status"></p>
+  </main>
+</body>
+</html>

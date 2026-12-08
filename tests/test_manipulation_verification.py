@@ -67,9 +67,15 @@ class ManipulationVerificationTests(TestCase):
                     result = verify_manipulation(validator, "a", "b", {"instruction": "Remove the car."})
                 self.assertEqual(result["status"], expected)
         wrong_id = CoherenceReport.model_validate({**JUDGMENT, "changes": [{"id": 2, "alignment": "intended"}]})
-        with patch.object(validator, "compare_images", side_effect=[difference, wrong_id]):
+        with patch.object(validator, "compare_images", side_effect=[difference, wrong_id, wrong_id]):
             with self.assertRaisesRegex(ValueError, "exactly once"):
                 verify_manipulation(validator, "a", "b", {"instruction": "Remove the car."})
+
+        with patch.object(validator, "compare_images",
+                          side_effect=[difference, wrong_id, CoherenceReport.model_validate(JUDGMENT)]) as compare:
+            result = verify_manipulation(validator, "a", "b", {"instruction": "Remove the car."})
+        self.assertEqual(result["changes"][0]["alignment"], "intended")
+        self.assertIn("these IDs exactly once: [1]", compare.call_args.args[0][-1]["content"])
 
     def test_saved_flux_pair_uses_mask_and_target_and_reuses_result(self):
         settings = yaml.safe_load((main.PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))["mr_generation"]

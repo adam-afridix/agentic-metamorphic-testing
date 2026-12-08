@@ -16,8 +16,8 @@ provides supporting evidence. Treat unverified preconditions as unknown.
 First assess whether each transformation is feasible for the source scene and
 whether its expected detection and annotation changes can be checked. Then choose
 the candidate that best tests a plausible weakness under a valid, controlled
-change. Favor evidence from this image and a clear expected relation. When two
-proposals are similarly informative, prefer the easier result to verify.
+change. Favor evidence from this image and a clear expected relation. Apply the
+same selection criteria to code edits, masked edits, and whole-image edits.
 
 Account for clipped, hidden, added, or removed instances. If an edit legitimately
 makes an object undetectable, a missed detection alone is poor evidence of a
