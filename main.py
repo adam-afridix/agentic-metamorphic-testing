@@ -158,14 +158,15 @@ def observe_memory_edit(memory: AttemptMemory, image: TestImage, mr: dict, edit:
 
 def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dict, *,
                          check: str, iteration: int, limit: int | None, overwrite: bool,
-                         verdicts: dict[str, str], memory: AttemptMemory | None = None) -> int:
+                         verdicts: dict[str, str], memory: AttemptMemory | None = None,
+                         only_image: TestImage | None = None, retry_uncertain: bool = False) -> int:
     from amt.mr_generation.scenario_alignment import encode_image, mask_bounds_normalized, scenario_messages
 
     configuration = settings[check]
     manipulation = check == "manipulation_verification"
     if manipulation:
         from amt.mr_generation.manipulation_verification import (
-            COHERENCE_PROMPT, DIFFERENCE_PROMPT, edit_context, verify_manipulation,
+            COHERENCE_PROMPT, DIFFERENCE_PROMPT, edit_context, focus_edit_region, verify_manipulation,
         )
 
     clip = None
@@ -195,7 +196,7 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
     counts = dict.fromkeys(("pass", "fail", "needs_review", "error", "cached", "missing_or_stale_edit"), 0)
     attempted = 0
     with path.open("w" if overwrite else "a", encoding="utf-8") as output:
-        for image in iter_test_images(dataset_root):
+        for image in (iter((only_image,)) if only_image is not None else iter_test_images(dataset_root)):
             if limit is not None and attempted >= limit:
                 break
             selection = selections.get(image.image_id, {})
@@ -245,6 +246,8 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                 follow_up_digest = hashlib.sha256(follow_up.read_bytes()).hexdigest()
                 evidence = {"edit_input_sha256": edit_digest, "follow_up_sha256": follow_up_digest,
                             "messages": messages, "settings": configuration}
+                if retry_uncertain and clip is None:
+                    evidence["uncertainty_retry"] = "focus_local_edit" if manipulation else True
                 if memory is not None or check in {"scenario_alignment", "manipulation_verification"}:
                     pair_digest = detector_pair_digest(image, edit, edit_digest, follow_up_digest)
                 if memory is not None:
@@ -275,10 +278,29 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                     if manipulation:
                         record["requested_edit"] = context
                         record.update(verify_manipulation(validator, source_encoded, follow_up_encoded, context))
+                        uncertain = record["status"] == "needs_review"
+                        missed_local_change = mask and record.get("requested_effect") == "missing" and not record.get("changes")
+                        if retry_uncertain and (uncertain or missed_local_change):
+                            reason = record["reason"]
+                            focused = {**context, "verification_focus": reason}
+                            if mask:
+                                crop, focused = focus_edit_region(image, mask, focused)
+                                source_encoded = encode_image(image.image_path, edge, crop)
+                                follow_up_encoded = encode_image(follow_up, edge, crop)
+                                record["verification_crop_xyxy"] = crop
+                            record.update(verify_manipulation(validator, source_encoded, follow_up_encoded, focused))
+                            record["initial_uncertainty"] = reason
                     else:
                         decision = validator.assess_scenario_alignment(
                             messages, source_image=source_encoded, follow_up_image=follow_up_encoded,
                         )
+                        if retry_uncertain and decision.scenario_alignment == "needs_review":
+                            record["initial_uncertainty"] = decision.reason
+                            decision = validator.assess_scenario_alignment([
+                                *messages,
+                                {"role": "user", "content": "Reassess with particular attention to persistent "
+                                 "features that resolve this uncertainty: " + decision.reason},
+                            ], source_image=source_encoded, follow_up_image=follow_up_encoded)
                         record.update(status=decision.scenario_alignment, **decision.model_dump())
             except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
                 record.update(status="error", error_type=type(exc).__name__, reason=str(exc))
@@ -301,7 +323,8 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
 
 
 def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int, limit: int | None,
-                         overwrite: bool, verdicts: dict[str, str], memory: AttemptMemory | None = None) -> int:
+                         overwrite: bool, verdicts: dict[str, str], memory: AttemptMemory | None = None,
+                         retry_uncertain: bool = False) -> int:
     from amt.mr_generation.logical_alignment import (
         JUDGE_PROMPT, SAMPLE_PROMPT, assess_logical_alignment, validate_sampling_settings,
     )
@@ -325,7 +348,10 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
             mr = selection.get("selected_mr")
             if not mr:
                 continue
-            digest = pool_digest({"mr": mr, "settings": configuration, "prompts": [SAMPLE_PROMPT, JUDGE_PROMPT]})
+            evidence = {"mr": mr, "settings": configuration, "prompts": [SAMPLE_PROMPT, JUDGE_PROMPT]}
+            if retry_uncertain:
+                evidence["uncertainty_retry"] = True
+            digest = pool_digest(evidence)
             cached = previous.get(image_id, {})
             if cached.get("input_sha256") == digest:
                 trace_result("Logical alignment result", {**cached, "trace_source": "cache"})
@@ -342,6 +368,11 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
                 print(f"\n=== {image_id} · logical alignment ===", flush=True)
             try:
                 record.update(assess_logical_alignment(validator, mr, configuration))
+                if retry_uncertain and record["status"] == "needs_review":
+                    initial = record["reason"]
+                    retry_config = {**configuration, "seed": configuration["seed"] + configuration["samples"]}
+                    record.update(assess_logical_alignment(validator, mr, retry_config))
+                    record["initial_uncertainty"] = initial
                 verdicts[image_id] = record["status"]
             except (RuntimeError, ValueError, KeyError, TypeError) as exc:
                 record.update(status="error", reason=str(exc), error_type=type(exc).__name__)
@@ -416,9 +447,58 @@ def write_validation_summary(selection_path: Path, iteration: int, results: dict
     print({"validation_summary": counts, "output": str(path)})
 
 
+def automatic_reviewer(settings):
+    if settings.get("automatic_recovery", {}).get("enabled"):
+        from amt.mr_generation.automatic_review import AutomaticReview
+        return AutomaticReview(PROJECT_ROOT, settings)
+    return None
+
+
+def evaluate_saved_edit(image, mr, edit, gate, review, settings, record, predict_pair, reviewer,
+                        review_path, memory=None):
+    from amt.mr_generation.detector_test import compare_pair
+
+    attempt_id = None
+    try:
+        pair_digest = current_detector_pair(image, mr, edit, gate, settings)
+        if pair_digest is None:
+            record.update(status="stale_validation", reason="Run --validate-all for the current image pair")
+        else:
+            record["detector_pair_sha256"] = pair_digest
+            if memory is not None:
+                attempt_id = observe_memory_edit(memory, image, mr, edit, record["iteration"], pair_digest)
+            trace_image(image.image_id, image.image_path)
+            follow_up = saved_artifact_path(edit["image_path"])
+            if (review.get("status") != "approved" or review.get("mr_id") != mr["mr_id"]
+                    or review.get("detector_pair_sha256") != pair_digest):
+                review = None
+            if review is None and reviewer is not None and mr["type"] != "code_image":
+                mask = saved_artifact_path(edit["mask_path"]) if mr["type"] == "flux_masked_edit" else None
+                try:
+                    review = reviewer.derive(image, mr, follow_up, mask, pair_digest)
+                except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                    record["automatic_review_reason"] = str(exc)
+                    trace_result("Follow-up label verification", {"status": "inconclusive", "reason": str(exc)})
+                else:
+                    with review_path.open("a", encoding="utf-8") as output:
+                        write_record(output, review, trace_stage="Automatically verified follow-up labels")
+            evidence, names = predict_pair(image, follow_up)
+            record.update(evidence)
+            record.update(compare_pair(evidence["source_predictions"], evidence["follow_up_predictions"],
+                                       names, image, mr, edit, review, settings["detector_test"]))
+            if record["status"] == "inconclusive" and record.get("automatic_review_reason"):
+                record["reason"] = record["automatic_review_reason"]
+    except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        record.update(status="error", reason=str(exc))
+    if attempt_id is not None:
+        memory.detector(attempt_id, record, gate)
+    return record
+
+
 def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *,
-                     iteration: int, limit: int | None, memory: AttemptMemory | None = None) -> int:
-    from amt.mr_generation.detector_test import LocalDetector, compare_pair
+                     iteration: int, limit: int | None, memory: AttemptMemory | None = None,
+                     recovery_args=None) -> int:
+    from amt.mr_generation.detector_test import LocalDetector
 
     config = settings["detector_test"]
     coverage = config.get("horizontal_flip_fallback", False)
@@ -435,12 +515,12 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
                              "status": "skipped", "reason": "Combined validation did not pass",
                              "validation_status": gate["status"]})
     selections = read_completed(selection_path, {"selected", "no_selection", "error"})
-    edits = {
-        "code_image": read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"}),
-        "flux_masked_edit": read_completed(selection_path.with_suffix(".flux.jsonl"), {"edited"}),
-        "instruct_edit": read_completed(selection_path.with_suffix(".instruct.jsonl"), {"edited"}),
-    }
-    reviews = read_completed(selection_path.with_suffix(".reviewed-follow-up.jsonl"), {"approved", "needs_review"})
+    edits = {kind: read_completed(selection_path.with_suffix(f".{stage}.jsonl"),
+                                 {"executed", "edited", "needs_review", "error"})
+             for kind, stage in (("code_image", "code"), ("flux_masked_edit", "flux"), ("instruct_edit", "instruct"))}
+    review_path = selection_path.with_suffix(".reviewed-follow-up.jsonl")
+    reviews = read_completed(review_path, {"approved", "needs_review"})
+    reviewer = automatic_reviewer(settings) if coverage else None
     path = selection_path.with_suffix(".detector-tests.jsonl")
     if not 0 < config["match_iou"] <= 1:
         raise ValueError("detector_test.match_iou must be in (0, 1]")
@@ -480,27 +560,9 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
                 record = {**base, "mr_id": mr.get("mr_id", gate.get("mr_id")), "mr_type": kind,
                           "test_route": "selected_mr"}
                 if image.image_id in eligible:
-                    attempt_id = None
-                    try:
-                        pair_digest = current_detector_pair(image, mr, edit, gate, settings)
-                        if pair_digest is None:
-                            record.update(status="stale_validation", reason="Run --validate-all for the current image pair")
-                        else:
-                            if memory is not None:
-                                attempt_id = observe_memory_edit(memory, image, mr, edit, iteration, pair_digest)
-                            attempted += 1
-                            evidence, names = predict_pair(image, saved_artifact_path(edit["image_path"]))
-                            record.update(evidence, detector_pair_sha256=pair_digest)
-                            review = reviews.get(image.image_id, {})
-                            if (review.get("status") != "approved" or review.get("mr_id") != mr["mr_id"]
-                                    or review.get("detector_pair_sha256") != pair_digest):
-                                review = None
-                            record.update(compare_pair(evidence["source_predictions"], evidence["follow_up_predictions"],
-                                                       names, image, mr, edit, review, config))
-                    except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-                        record.update(status="error", reason=str(exc))
-                    if attempt_id is not None:
-                        memory.detector(attempt_id, record, gate)
+                    evaluate_saved_edit(image, mr, edit, gate, reviews.get(image.image_id, {}), settings,
+                                        record, predict_pair, reviewer, review_path, memory)
+                    attempted += "detector_pair_sha256" in record
                 elif gate:
                     record.update(status="skipped", reason="The selected edit did not pass combined validation",
                                   validation_status=gate["status"])
@@ -509,15 +571,30 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
                                   or "No validated edit was available")
                 if coverage and record["status"] not in {"satisfied", "potential_violation"}:
                     primary = {key: record[key] for key in
-                               ("mr_id", "mr_type", "status", "reason", "validation_status", "detector_pair_sha256")
+                               ("mr_id", "mr_type", "status", "reason", "validation_status", "detector_pair_sha256",
+                                "source_predictions", "follow_up_predictions")
                                if key in record}
+                    if record.get("follow_up_path"):
+                        primary["follow_up_path"] = portable_artifact_path(record["follow_up_path"])
                     trace_result("Selected MR detector result", record)
-                    record = {**base, "primary_test": primary, "test_route": "horizontal_flip_fallback"}
-                    fallback_count += 1
-                    try:
-                        record.update(test_flip_fallback(image, iteration, selection_path, settings, predict_pair))
-                    except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError, OverflowError) as exc:
-                        record.update(status="error", reason=str(exc))
+                    attempts = []
+                    recovered = None
+                    if reviewer is not None and recovery_args is not None and record["status"] != "error":
+                        recovered, attempts = recover_selected_edit(
+                            image, dataset_root, selection_path, settings, recovery_args, base,
+                            selection, edit.get("status") == "edited" or "did not change" in edit.get("reason", ""),
+                            predict_pair, reviewer,
+                        )
+                    record = {**base, "primary_test": primary, "recovery_attempts": attempts}
+                    if recovered:
+                        record.update(recovered)
+                    else:
+                        record["test_route"] = "horizontal_flip_fallback"
+                        fallback_count += 1
+                        try:
+                            record.update(test_flip_fallback(image, iteration, selection_path, settings, predict_pair))
+                        except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError, OverflowError) as exc:
+                            record.update(status="error", reason=str(exc))
                 counts[record["status"]] += 1
                 write_record(output, record, trace_stage="YOLO comparison result")
                 if record["status"] == "error" and detector is None:
@@ -556,11 +633,126 @@ def test_flip_fallback(image: TestImage, iteration: int, selection_path: Path, s
             "detector_pair_sha256": pair_digest, **evidence, **result}
 
 
+def recover_selected_edit(image, dataset_root, selection_path, settings, args, base, original, retry_edit,
+                          predict_pair, reviewer):
+    """Test alternative validated pairs in isolated artifacts before using the flip."""
+    options = reviewer.options
+    candidate_path = selection_path.with_name(selection_path.name.rsplit(".selection-I", 1)[0] + ".jsonl")
+    generation = read_completed(candidate_path, {"accepted"}).get(image.image_id)
+    if not generation:
+        return None, []
+    attempts = []
+    iteration = base["iteration"]
+    stage_paths = {"code_image": "code", "flux_masked_edit": "flux", "instruct_edit": "instruct"}
+
+    def run_attempt(selection, number):
+        mr = selection["selected_mr"]
+        kind = mr["type"]
+        folder = (selection_path.with_suffix(".retry-edits") / image.image_id
+                  / f"{pool_digest(mr)[:12]}-{number}")
+        folder.mkdir(parents=True, exist_ok=True)
+        candidate_file = folder / candidate_path.name
+        staged_selection = folder / selection_path.name
+        candidate_file.write_text(json.dumps(generation) + "\n", encoding="utf-8")
+        trace_image(image.image_id, image.image_path)
+        with staged_selection.open("w", encoding="utf-8") as output:
+            write_record(output, {**selection, "candidate_pool_sha256": pool_digest(generation),
+                                  "source_path": str(image.image_path)}, trace_stage="MR recovery attempt")
+        retry_settings = {**settings, "memory": {"enabled": False}}
+        if number > 1 and kind in {"flux_masked_edit", "instruct_edit"}:
+            name = stage_paths[kind]
+            retry_settings[name] = {**settings[name], "seed": settings[name]["seed"] + number - 1}
+            if kind == "flux_masked_edit":
+                previous = selection_path if selection.get("candidate_index") == original.get("candidate_index") else (
+                    folder.with_name(f"{pool_digest(mr)[:12]}-1") / selection_path.name
+                )
+                previous_mask = read_completed(previous.with_suffix(".segmentation.jsonl"), {"ready"}).get(image.image_id)
+                if previous_mask:
+                    with staged_selection.with_suffix(".segmentation.jsonl").open("a", encoding="utf-8") as output:
+                        write_record(output, previous_mask)
+        retry_args = argparse.Namespace(**vars(args))
+        retry_args.limit, retry_args.overwrite = 1, False
+        retry_args.test_detector = retry_args.propose_flux_boxes = False
+        retry_args.execute_code = kind == "code_image"
+        retry_args.segment = retry_args.flux = kind == "flux_masked_edit"
+        retry_args.instruct = kind == "instruct_edit"
+        run_pipeline(retry_args, retry_settings, dataset_root, candidate_file, staged_selection,
+                     ensemble=True, postprocess=True, parser=argparse.ArgumentParser(), only_image=image)
+        verdicts = {"pass", "needs_review", "fail"}
+        gate = read_completed(staged_selection.with_suffix(".validation-summary.jsonl"), verdicts).get(image.image_id)
+        edit_path = staged_selection.with_suffix(f".{stage_paths[kind]}.jsonl")
+        edit = read_completed(edit_path, {"executed", "edited", "needs_review", "error"}).get(image.image_id, {})
+        record = {**base, "mr_id": mr["mr_id"], "mr_type": kind, "evaluated_mr": mr, "test_route": "recovered_mr"}
+        if gate and gate["status"] == "pass":
+            record["recovery_validation"] = gate
+            if edit.get("mask_path"):
+                record["mask_path"] = edit["mask_path"]
+            review_path = staged_selection.with_suffix(".reviewed-follow-up.jsonl")
+            review = read_completed(review_path, {"approved"}).get(image.image_id, {})
+            evaluate_saved_edit(image, mr, edit, gate, review, retry_settings, record,
+                                predict_pair, reviewer, review_path)
+            if record.get("status") in {"satisfied", "potential_violation"} and review_path.is_file():
+                approved = read_completed(review_path, {"approved"}).get(image.image_id)
+                if approved:
+                    record["follow_up_annotations"] = approved["annotations"]
+            if kind == "code_image" and record.get("follow_up_path"):
+                record["follow_up_annotations"] = edit["annotations"]
+        else:
+            mask = read_completed(staged_selection.with_suffix(".segmentation.jsonl"),
+                                  {"needs_review", "error"}).get(image.image_id, {})
+            failed = edit if edit.get("reason") or edit.get("error") else mask
+            record.update(status="unverified_edit", reason=failed.get("reason") or failed.get("error")
+                          or f"Combined validation: {gate['status'] if gate else 'missing'}")
+        trace_image(image.image_id, image.image_path)
+        attempts.append({"candidate_id": selection.get("candidate_index"), "edit_attempt": number,
+                         "mr_type": kind, "status": record["status"], "reason": record.get("reason")})
+        trace_result("MR recovery result", {**base, **attempts[-1]})
+        return record, edit.get("status") == "edited" or "did not change" in edit.get("reason", "")
+
+    try:
+        result = GenerationResult.model_validate({key: value for key, value in generation.items() if key != "status"})
+        selector_settings = settings["selector"]
+        selector = OllamaStages(host=settings["ollama_host"], timeout_s=settings["timeout_s"],
+                                num_ctx=selector_settings["num_ctx"], model=selector_settings["model"])
+        pool, rejected = prepare_candidates(image, result.candidates, iteration)
+        selected_id = original.get("candidate_index")
+        available = {"code_image": args.execute_code, "flux_masked_edit": args.flux, "instruct_edit": args.instruct}
+        remaining = {key: candidate for key, candidate in pool.items()
+                     if candidate.mr_id != selected_id and available.get(candidate.type)}
+        if retry_edit and (original.get("selected_mr") or {}).get("type") in {"flux_masked_edit", "instruct_edit"}:
+            if options["max_edit_attempts"] > 1:
+                record, _ = run_attempt(original, 2)
+                if record["status"] in {"satisfied", "potential_violation"}:
+                    return record, attempts
+        for _ in range(options["max_candidates"] - bool(selected_id)):
+            if not remaining:
+                break
+            decision = selector.select_candidate(build_selection_messages(image, result.scene_description, remaining),
+                                                 list(remaining))
+            if decision.selected_candidate_id is None:
+                break
+            selection = selection_record(image, result, iteration, selector.model, remaining, rejected, decision)
+            remaining.pop(decision.selected_candidate_id)
+            record, can_retry = run_attempt(selection, 1)
+            if record["status"] in {"satisfied", "potential_violation"}:
+                return record, attempts
+            if can_retry and options["max_edit_attempts"] > 1:
+                record, _ = run_attempt(selection, 2)
+                if record["status"] in {"satisfied", "potential_violation"}:
+                    return record, attempts
+    except (ImportError, OSError, RuntimeError, SQLiteError, ValueError, KeyError, TypeError) as exc:
+        attempts.append({"status": "error", "reason": str(exc)})
+        trace_result("MR recovery result", {**base, **attempts[-1]})
+    return None, attempts
+
+
 def current_detector_pair(image: TestImage, mr: dict, edit: dict, gate: dict, settings: dict) -> str | None:
     expected = gate.get("detector_pair_sha256")
     if not expected or mr.get("mr_id") != gate["mr_id"] or edit.get("mr_id") != mr["mr_id"]:
         return None
     kind = mr["type"]
+    if edit.get("status") != ("executed" if kind == "code_image" else "edited"):
+        return None
     fields = ("image_path",)
     if kind == "flux_masked_edit":
         mask = saved_artifact_path(edit["mask_path"])
@@ -604,7 +796,7 @@ def propose_saved_flux_boxes(dataset_root: Path, selection_path: Path, settings:
     checkpoint = saved_artifact_path(config["checkpoint"])
     predictor = None
     checkpoint_sha256 = None
-    counts = dict.fromkeys(("needs_review", "stale_validation", "error"), 0)
+    counts = dict.fromkeys(("approved", "stale_validation", "error"), 0)
     attempted = 0
     with TemporaryDirectory(dir=path.parent) as temp:
         staged = Path(temp) / path.name
@@ -654,7 +846,7 @@ def propose_saved_flux_boxes(dataset_root: Path, selection_path: Path, settings:
 
 
 def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selection_path: Path, settings: dict,
-                          memory: AttemptMemory | None = None) -> int:
+                          memory: AttemptMemory | None = None, only_image: TestImage | None = None) -> int:
     outcome = 0
     coverage = args.test_detector and settings.get("detector_test", {}).get("horizontal_flip_fallback", False)
     checks = ((args.validate_logical, "logical_alignment"), (args.validate_scenario, "scenario_alignment"),
@@ -666,9 +858,13 @@ def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selectio
             try:
                 options = {"iteration": args.iteration, "limit": args.limit, "overwrite": args.overwrite,
                            "verdicts": results[check], "memory": memory}
+                if args.validate_all and settings.get("automatic_recovery", {}).get("enabled"):
+                    options["retry_uncertain"] = True
                 if check == "logical_alignment":
                     result = validate_saved_logic(selection_path, settings, **options)
                 else:
+                    if only_image is not None:
+                        options["only_image"] = only_image
                     result = validate_saved_edits(dataset_root, selection_path, settings, check=check, **options)
                 outcome |= result
             except (OSError, SQLiteError, ValueError, KeyError, TypeError) as exc:
@@ -680,8 +876,10 @@ def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selectio
         except OSError as exc:
             print(exc, file=sys.stderr)
             return 1
+    recovery_args = args if args.select and args.validate_all and (args.execute_code or args.flux or args.instruct) else None
     for requested, stage, options in ((args.propose_flux_boxes, propose_saved_flux_boxes, {}),
-                                      (args.test_detector, test_saved_pairs, {"memory": memory})):
+                                      (args.test_detector, test_saved_pairs, {"memory": memory,
+                                                                             "recovery_args": recovery_args})):
         if requested:
             try:
                 result = stage(dataset_root, selection_path, settings, iteration=args.iteration, limit=args.limit,
@@ -774,6 +972,17 @@ def main() -> int:
     import yaml
     config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     settings = config["mr_generation"]
+    recovery = settings.get("automatic_recovery", {})
+    if recovery.get("enabled"):
+        scales = recovery.get("mask_crop_scales")
+        if (type(recovery.get("max_candidates")) is not int or not 1 <= recovery["max_candidates"] <= 3
+                or type(recovery.get("max_edit_attempts")) is not int or not 1 <= recovery["max_edit_attempts"] <= 2
+                or not isinstance(scales, list) or len(scales) > 2
+                or any(type(scale) not in {int, float} or not 0 < scale <= 10 for scale in scales)
+                or any(type(recovery.get(key)) not in {int, float} or not 0 < recovery[key] <= 1
+                       for key in ("relaxed_mask_iou", "label_min_confidence"))):
+            parser.error("Configure automatic recovery with up to 3 candidates, 2 edits, 2 crop scales, "
+                         "and mask IoU and confidence thresholds between 0 and 1")
     settings["ollama_host"] = os.environ.get("REPOFYP_OLLAMA_HOST", settings["ollama_host"])
     settings["show_model_output"] = args.show_model_output
     strategy = args.strategy or ("single" if args.model or args.mode == "text" else settings["strategy"])
@@ -808,7 +1017,7 @@ def main() -> int:
 
 def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, output_path: Path,
                  selection_path: Path | None, *, ensemble: bool, postprocess: bool,
-                 parser: argparse.ArgumentParser) -> int:
+                 parser: argparse.ArgumentParser, only_image: TestImage | None = None) -> int:
     memory = None
     memory_config = settings.get("memory", {})
     if memory_config.get("enabled", False):
@@ -848,7 +1057,7 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
         segmentation_path = selection_path.with_suffix(".segmentation.jsonl")
         mask_directory = selection_path.with_suffix(".masks").resolve()
         segmentation_settings = settings["segmentation"]
-        segmenter = OneFormerMasks(segmentation_settings, PROJECT_ROOT)
+        segmenter = OneFormerMasks(segmentation_settings, PROJECT_ROOT, automatic_reviewer(settings))
         if not args.overwrite:
             completed_masks = read_completed(segmentation_path, {"ready"})
     flux_editor = None
@@ -940,7 +1149,7 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
             cleanup.callback(flux_editor.release)
         if instruct_editor is not None:
             cleanup.callback(instruct_editor.release)
-        images = iter_test_images(dataset_root)
+        images = iter((only_image,)) if only_image is not None else iter_test_images(dataset_root)
         if coverage:
             images = islice(images, args.limit)
         for image in images:
@@ -1189,7 +1398,8 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
         for editor in (flux_editor, instruct_editor):
             if editor is not None:
                 editor.release()
-        validation_status = run_saved_validations(args, dataset_root, selection_path, settings, memory)
+        segmenter = None
+        validation_status = run_saved_validations(args, dataset_root, selection_path, settings, memory, only_image)
     return 1 if validation_status or (errors and not coverage) else 0
 
 

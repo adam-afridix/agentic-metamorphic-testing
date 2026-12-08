@@ -1,8 +1,11 @@
 """Identify visual differences, then judge them against the selected MR."""
 
 import json
+from math import ceil, floor
+from pathlib import Path
 from typing import Annotated, Literal, TypedDict
 
+from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .ollama_generation import OllamaStages
@@ -77,6 +80,7 @@ class CoherenceReport(BaseModel):
 
 
 class EditContext(TypedDict, total=False):
+    verification_focus: str
     operation: str
     instruction: str
     edit_region_xyxy_normalized: list[float]
@@ -96,6 +100,33 @@ def edit_context(image: TestImage, mr: dict, mask_bounds: list[float] | None) ->
     if target is not None:
         context["target_annotation"] = target
     return context
+
+
+def focus_edit_region(image: TestImage, mask_path: Path, context: EditContext):
+    """Reframe source and follow-up equally around the edit and its immediate neighbors."""
+    with Image.open(mask_path) as mask:
+        bounds = mask.convert("L").getbbox()
+    if bounds is None:
+        raise ValueError("Cannot focus on an empty edit mask")
+    left, top, right, bottom = bounds
+    target = context.get("target_annotation")
+    if target:
+        cx, cy, width, height = target["box_xywh_norm"]
+        left, top = min(left, floor((cx-width/2)*image.width)), min(top, floor((cy-height/2)*image.height))
+        right, bottom = max(right, ceil((cx+width/2)*image.width)), max(bottom, ceil((cy+height/2)*image.height))
+    margin = max(32, right-left, bottom-top)
+    crop = (max(0, left-margin), max(0, top-margin),
+            min(image.width, right+margin), min(image.height, bottom+margin))
+    x0, y0, x1, y1 = crop
+    width, height = x1-x0, y1-y0
+    local: EditContext = {**context, "edit_region_xyxy_normalized": [
+        (bounds[0]-x0)/width, (bounds[1]-y0)/height, (bounds[2]-x0)/width, (bounds[3]-y0)/height]}
+    if target:
+        cx, cy, box_width, box_height = target["box_xywh_norm"]
+        local["target_annotation"] = {**target, "box_xywh_norm": [
+            (cx*image.width-x0)/width, (cy*image.height-y0)/height,
+            box_width*image.width/width, box_height*image.height/height]}
+    return crop, local
 
 
 def verify_manipulation(validator: OllamaStages, source: str, follow_up: str, context: EditContext) -> dict:

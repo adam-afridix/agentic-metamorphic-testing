@@ -32,6 +32,8 @@ let renderedVerdict;
 let connectedModel;
 let hubCase;
 let showHubSource = false;
+let comparisonCase;
+let showFallback = false;
 const cardContent = new WeakMap();
 
 const editStages = ["segmentation", "code", "flux", "instruct"];
@@ -44,13 +46,14 @@ const pipelineSteps = [
 const statuses = {
   pass: ["Passed", "positive"], fail: ["Failed", "negative"],
   error: ["Error", "negative"], ready: ["Ready", "positive"],
-  accepted: ["Accepted", "positive"], selected: ["Selected", "positive"],
+  accepted: ["Accepted", "positive"], approved: ["Approved", "positive"], selected: ["Selected", "positive"],
   edited: ["Edited", "positive"], executed: ["Executed", "positive"],
   satisfied: ["Satisfied", "positive"], potential_violation: ["Potential violation", "negative"],
   violated: ["Violated", "negative"], inconclusive: ["Inconclusive", "review"],
   needs_review: ["Needs review", "review"], stale_validation: ["Stale validation", "review"],
   no_selection: ["No selection", "review"],
   pending: ["Awaiting checks", "live"], awaiting_detector: ["Waiting for YOLO", "live"],
+  fallback_pending: ["YOLO fallback queued", "live"],
   testing: ["Testing", "live"], skipped: ["Skipped", "neutral"],
   not_tested: ["Not tested", "neutral"],
 };
@@ -89,12 +92,20 @@ function stoppingStage(current) {
   return stopped.findLast(({ key }) => key !== "validation-summary") || stopped.at(-1);
 }
 
+function activeFullRun() {
+  return selectedRun === jobRun && job?.exitCode === null && job.preset === "full";
+}
+
 function detectorStatus(current) {
   if (current?.detector?.status) return current.detector.status;
-  if (stoppingStage(current)) return "skipped";
-  if (!current || selectedRun !== jobRun || job?.exitCode !== null || job.preset !== "full") return "not_tested";
-  if (progress?.imageId === current.id && /YOLO/i.test(progress.stage || "")) return "testing";
-  return current.quality?.status === "pass" ? "awaiting_detector" : "pending";
+  if (!current) return "not_tested";
+  const stopped = stoppingStage(current);
+  if (activeFullRun()) {
+    if (progress?.imageId === current.id && /YOLO|horizontal flip fallback/i.test(progress.stage || "")) return "testing";
+    if (stopped) return job.detectorFallback ? "fallback_pending" : "skipped";
+    return current.quality?.status === "pass" ? "awaiting_detector" : "pending";
+  }
+  return stopped ? "skipped" : "not_tested";
 }
 
 function detectorMark(node, status) {
@@ -105,7 +116,7 @@ function detectorMark(node, status) {
     node.dataset.symbol = "×";
     node.dataset.mark = "fail";
   } else {
-    node.dataset.symbol = ["pending", "awaiting_detector", "testing"].includes(status) ? "…"
+    node.dataset.symbol = ["pending", "awaiting_detector", "fallback_pending", "testing"].includes(status) ? "…"
       : ["inconclusive", "error", "stale_validation"].includes(status) ? "!" : "–";
     node.dataset.mark = node.dataset.symbol === "!" ? "review" : "neutral";
   }
@@ -123,6 +134,7 @@ function detectorBadge(node, status) {
 
 function finishedOutcome(current) {
   if (current.detector?.status) return current.detector.status;
+  if (activeFullRun() && job.detectorFallback) return;
   const stopped = stoppingStage(current);
   if (stopped) return stopped.record.status;
   const preset = job?.preset;
@@ -229,15 +241,15 @@ function groupForRecord(key) {
 }
 
 function appliedMrLabel(current) {
-  const detector = current.detector;
-  if (detector?.test_route === "horizontal_flip_fallback" && current.followUp) {
-    return "Code edit · Horizontal flip (fallback)";
-  }
+  const recovered = current.detector?.test_route === "recovered_mr" ? current.detector.evaluated_mr : null;
   const edit = current.stages?.find(({ key, record }) =>
     ["code", "flux", "instruct"].includes(key) && ["executed", "edited"].includes(record.status));
-  if (!edit) return "";
-  const type = { code: "Code edit", flux: "FLUX Fill", instruct: "InstructPix2Pix" }[edit.key];
-  const operation = edit.record.operation || edit.record.parameters?.operation || current.mr?.parameters?.operation;
+  if (!edit && !recovered) return current.detector?.test_route === "horizontal_flip_fallback" && current.followUp
+    ? "Code edit · Horizontal flip (fallback)" : "";
+  const stage = recovered ? {code_image: "code", flux_masked_edit: "flux", instruct_edit: "instruct"}[recovered.type] : edit.key;
+  const type = { code: "Code edit", flux: "FLUX Fill", instruct: "InstructPix2Pix" }[stage];
+  const operation = recovered ? recovered.parameters.operation
+    : edit.record.operation || edit.record.parameters?.operation || current.mr?.parameters?.operation;
   return operation ? `${type} · ${operation[0].toUpperCase()}${operation.slice(1).replaceAll("_", " ")}` : type;
 }
 
@@ -256,13 +268,17 @@ function renderPipelineSteps(current, live) {
     } else if (id === "source" && current?.original) {
       status = "Loaded";
       tone = "positive";
-    } else if (id === "edit" && current?.detector?.test_route === "horizontal_flip_fallback" && current.followUp) {
+    } else if (id === "edit" && !current?.selectedEdit
+      && current?.detector?.test_route === "horizontal_flip_fallback" && current.followUp) {
       status = "Flip fallback";
       tone = "review";
     } else {
-      const record = (id === "detect" ? current?.detector : records.at(-1)?.record);
+      const record = id === "detect" ? current?.detector
+        : id === "validate" && current?.quality ? current.quality : records.at(-1)?.record;
       if (record) {
         [status, tone] = statuses[record.status] || ["Recorded", "neutral"];
+      } else if (id === "detect" && current && activeFullRun()) {
+        [status, tone] = statuses[detectorStatus(current)];
       } else if (calls.length) {
         [status, tone] = calls.at(-1).error ? statuses.error : ["Recorded", "positive"];
       } else if (live?.running) {
@@ -413,22 +429,21 @@ function renderModelNodes(live) {
 }
 new ResizeObserver(drawActiveLink).observe(byId("orbit"));
 
-function renderHubImage(current) {
+function renderHubImage(current, followUp, followUpLabel) {
   const hub = byId("hub-image");
   const caseKey = JSON.stringify([selectedRun, current?.id]);
   if (hubCase !== caseKey) {
     hubCase = caseKey;
     showHubSource = false;
   }
-  const paired = Boolean(current?.original && current?.followUp);
-  const showingFollowUp = Boolean(current?.followUp && (!showHubSource || !paired));
-  const currentImage = showingFollowUp ? current.followUp : current?.original;
+  const paired = Boolean(current?.original && followUp);
+  const showingFollowUp = Boolean(followUp && (!showHubSource || !paired));
+  const currentImage = showingFollowUp ? followUp : current?.original;
   const swap = byId("swap-hub-image");
   swap.hidden = !paired;
   swap.textContent = showingFollowUp ? "Show source" : "Show follow-up";
   byId("hub").dataset.paired = String(paired);
-  const fallback = current?.detector?.test_route === "horizontal_flip_fallback";
-  byId("hub-title").textContent = showingFollowUp ? (fallback ? "Horizontal flip" : "Follow-up image") : "Source image";
+  byId("hub-title").textContent = showingFollowUp ? followUpLabel : "Source image";
   const key = JSON.stringify([caseKey, currentImage, showingFollowUp]);
   if (hub.dataset.render === key) return;
   hub.dataset.render = key;
@@ -461,9 +476,9 @@ function renderHubImage(current) {
   image.src = currentImage;
 }
 
-function renderOrbit(current, live) {
+function renderOrbit(current, live, followUp, followUpLabel) {
   renderModelNodes(live);
-  renderHubImage(current);
+  renderHubImage(current, followUp, followUpLabel);
   renderPipelineSteps(current, live);
   byId("pipeline-id").textContent = current?.id || "No image selected";
   const liveCaption = byId("hub-stage");
@@ -501,7 +516,9 @@ function renderOutputs(current, live) {
     const isStop = stop?.key === key;
     const primaryEdit = ["code", "flux", "instruct"].includes(key);
     const fallback = current.detector?.test_route === "horizontal_flip_fallback";
-    const url = key === "segmentation" ? current.mask : image || (primaryEdit && !fallback ? current.followUp : null);
+    const recovered = current.detector?.test_route === "recovered_mr";
+    const url = image || (!recovered && key === "segmentation" ? current.mask
+      : primaryEdit && !fallback && !recovered ? current.followUp : null);
     const visuals = url ? [{ url, label: key === "segmentation" ? "Edit mask" : "Edited image" }] : [];
     if (key === "segmentation" && current.original && current.oneFormerMissed?.length) {
       visuals.push({ url: current.original, label: "Target OneFormer could not match", missed: current.oneFormerMissed });
@@ -640,37 +657,60 @@ function renderCase() {
   const current = live ? { id: live.imageId, original: live.original, stages: [], ...saved } : saved;
   const detector = current?.detector;
   const fallback = detector?.test_route === "horizontal_flip_fallback";
+  const caseId = JSON.stringify([selectedRun, current?.id]);
+  if (comparisonCase !== caseId) {
+    comparisonCase = caseId;
+    showFallback = false;
+  }
+  const canCompare = Boolean(fallback && current?.selectedEdit && current?.followUp);
+  const showApplied = canCompare && !showFallback;
+  const followUp = showApplied ? current.selectedEdit : current?.followUp;
+  const followUpLabel = showApplied ? "Applied edit" : fallback ? "Horizontal-flip fallback"
+    : detector?.test_route === "recovered_mr" ? "Recovered edit" : "Follow-up";
+  const pairDetector = showApplied ? current?.primaryDetector : detector;
+  const missed = showApplied ? null : current?.missedBoxes;
+  const outcome = detectorStatus(current);
+  const pairStatus = showApplied ? pairDetector?.status : outcome;
+  byId("pair-choice").hidden = !canCompare;
+  byId("view-selected-edit").setAttribute("aria-pressed", String(showApplied));
+  byId("view-fallback").setAttribute("aria-pressed", String(!showApplied));
+  byId("follow-caption").textContent = followUpLabel;
+  const note = byId("pair-note");
+  note.textContent = showApplied
+    ? (pairStatus === "inconclusive" ? `YOLO inconclusive · ${pairDetector.reason}`
+      : pairDetector?.reason || "No YOLO verdict was recorded for this edit.")
+    : canCompare ? `YOLO fallback · ${statuses[outcome]?.[0] || "Verdict pending"}` : "";
+  note.hidden = !note.textContent;
   mask.parentElement.hidden = !current?.mask;
-  boxes.parentElement.hidden = !detector?.source_predictions && !detector?.follow_up_predictions;
-  misses.parentElement.hidden = !current?.missedBoxes?.source.length && !current?.missedBoxes?.followUp.length;
+  boxes.parentElement.hidden = !pairDetector?.source_predictions && !pairDetector?.follow_up_predictions;
+  misses.parentElement.hidden = !missed?.source.length && !missed?.followUp.length;
   renderImage(byId("original"), current?.original, "Original source image", "No source image recorded",
-    boxes.checked && detector?.source_predictions, overlayColor("--prediction-overlay"),
-    misses.checked && current?.missedBoxes?.source);
+    boxes.checked && pairDetector?.source_predictions, overlayColor("--prediction-overlay"),
+    misses.checked && missed?.source);
   const showMask = mask.checked && current?.mask;
   byId("follow-up").classList.toggle("mask-preview", Boolean(showMask));
-  const followUpLabel = fallback ? "Horizontal-flip fallback image" : "Follow-up image";
-  renderImage(byId("follow-up"), showMask || current?.followUp, showMask ? "Prepared edit mask" : followUpLabel,
-    "No follow-up recorded", !showMask && boxes.checked && detector?.follow_up_predictions,
-    overlayColor("--prediction-overlay"), !showMask && misses.checked && current?.missedBoxes?.followUp);
+  renderImage(byId("follow-up"), showMask || followUp, showMask ? "Prepared edit mask" : followUpLabel,
+    "No follow-up recorded", !showMask && boxes.checked && pairDetector?.follow_up_predictions,
+    overlayColor("--prediction-overlay"), !showMask && misses.checked && missed?.followUp);
   badge(byId("quality"), current?.quality?.status, "Not recorded");
-  const outcome = detectorStatus(current);
   detectorBadge(byId("detector"), outcome);
   const mark = byId("follow-verdict");
-  mark.hidden = !(current?.followUp && !showMask && ["satisfied", "potential_violation", "violated"].includes(outcome));
+  mark.hidden = !(followUp && !showMask && ["satisfied", "potential_violation", "violated"].includes(pairStatus));
   if (!mark.hidden) {
-    detectorMark(mark, outcome);
+    detectorMark(mark, pairStatus);
     mark.setAttribute("role", "img");
-    mark.setAttribute("aria-label", statuses[outcome][0]);
-    mark.title = statuses[outcome][0];
+    mark.setAttribute("aria-label", statuses[pairStatus][0]);
+    mark.title = statuses[pairStatus][0];
   }
   const stopped = stoppingStage(current);
   const reason = detector?.reason || current?.quality?.reason
     || stopped?.record.reason || stopped?.record.error;
+  const routeLabel = fallback ? "Horizontal-flip fallback"
+    : detector?.test_route === "recovered_mr" ? "Recovered edit" : "";
   byId("verdict-reason").textContent = typeof reason === "string"
-    ? (fallback ? `Horizontal-flip fallback · ${reason}` : reason) : "";
+    ? (routeLabel ? `${routeLabel} · ${reason}` : reason) : "";
   byId("verdict-reason").hidden = !byId("verdict-reason").textContent;
   const verdictCard = byId("verdict-card");
-  const caseId = JSON.stringify([selectedRun, current?.id]);
   const result = detector?.status || stopped?.record.status || current?.quality?.status;
   verdictCard.dataset.tone = statuses[result]?.[1] || "neutral";
   if (result && renderedVerdict?.id === caseId && renderedVerdict?.result !== result) {
@@ -678,7 +718,7 @@ function renderCase() {
   }
   renderedVerdict = { id: caseId, result };
   byId("iteration").textContent = current?.iteration ? `Iteration ${current.iteration}` : "";
-  renderOrbit(current, live);
+  renderOrbit(current, live, followUp, followUpLabel);
   renderOutputs(current, live);
 }
 
@@ -724,6 +764,9 @@ function renderDock() {
     if (id === selectedCase) trigger.setAttribute("aria-controls", "case-evidence");
     const outcome = element("span", "badge");
     detectorBadge(outcome, outcomeStatus);
+    if (detector?.test_route === "horizontal_flip_fallback") {
+      outcome.title = "Verdict for the horizontal-flip fallback";
+    }
     if (arrived) {
       row.dataset.tone = statuses[arrived]?.[1] || "neutral";
       row.classList.add("verdict-arrival");
@@ -751,9 +794,7 @@ function renderDock() {
     if (expanded) {
       const subtitle = element("p", "result-source", id);
       const comparison = element("div", "result-evidence");
-      const comparisonStatus = element("span", "badge evidence-verdict");
-      detectorBadge(comparisonStatus, outcomeStatus);
-      comparison.append(subtitle, evidence, comparisonStatus);
+      comparison.append(subtitle, evidence);
       row.append(comparison);
     }
     rows.push(row);
@@ -822,7 +863,10 @@ function renderMetrics() {
   const inconclusive = tested.filter(({ detector }) => detector.status === "inconclusive").length;
   byId("inconclusive-count").hidden = inconclusive === 0;
   byId("inconclusive-count").textContent = `${inconclusive} inconclusive`;
-  const jobStatus = currentJob?.exitCode === null ? "Pipeline running"
+  const waitingForDetector = activeFullRun() && !tested.length
+    && !/YOLO|horizontal flip fallback/i.test(currentJob?.progress?.stage || "");
+  const jobStatus = waitingForDetector ? "YOLO runs after batch validation"
+    : currentJob?.exitCode === null ? "Pipeline running"
     : currentJob ? (currentJob.exitCode === 0 ? "Run complete" : `Run exited with code ${currentJob.exitCode}`)
     : selectedRun ? "Saved run" : "";
   byId("job-status").textContent = currentJob ? `${jobStatus} · ${duration(currentJob.elapsed)}` : jobStatus;
@@ -931,6 +975,13 @@ byId("follow").addEventListener("click", async () => {
 mask.addEventListener("change", renderCase);
 boxes.addEventListener("change", renderCase);
 misses.addEventListener("change", renderCase);
+for (const [id, fallbackView] of [["view-selected-edit", false], ["view-fallback", true]]) {
+  byId(id).addEventListener("click", () => {
+    showFallback = fallbackView;
+    mask.checked = false;
+    renderCase();
+  });
+}
 byId("swap-hub-image").addEventListener("click", () => {
   showHubSource = !showHubSource;
   renderCase();

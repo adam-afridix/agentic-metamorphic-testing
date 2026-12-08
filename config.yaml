@@ -48,6 +48,13 @@ mr_generation:
       pedestrian: person
       people: person
       motor: motorcycle
+  automatic_recovery:
+    enabled: true
+    max_candidates: 3
+    max_edit_attempts: 2
+    relaxed_mask_iou: 0.35
+    mask_crop_scales: [1.0, 2.5]
+    label_min_confidence: 0.40
   grounding_dino:
     checkpoint: "models/grounding-dino-base"
     device: "cuda:0"

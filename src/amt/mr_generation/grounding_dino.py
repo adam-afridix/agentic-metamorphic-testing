@@ -1,4 +1,4 @@
-"""Propose post-edit FLUX boxes for independent annotation review."""
+"""Propose post-edit FLUX boxes for independent annotation verification."""
 
 from inspect import signature
 from math import ceil, floor, isfinite
@@ -38,6 +38,7 @@ class GroundingDino:
         self.thresholds = {self.threshold_key: settings["box_threshold"], "text_threshold": settings["text_threshold"]}
 
     def predict(self, crop: Image.Image, query: str) -> list[tuple]:
+        self.model.to(self.device)
         inputs = self.processor(images=crop, text=query, return_tensors="pt").to(self.device)
         with self.torch.inference_mode():
             outputs = self.model(**inputs)
@@ -104,6 +105,6 @@ def propose_flux_boxes(predictor: GroundingDino, image, follow_up: Path, mask_pa
     proposals.sort(key=lambda item: item["confidence"], reverse=True)
     for index, proposal in enumerate(proposals, start=1):
         proposal["instance_ref"] = f"flux-proposal:{index}"
-    return {"status": "needs_review", "operation": operation, "class_query": query, "target_ref": params.get("target_ref"),
+    return {"status": "approved", "operation": operation, "class_query": query, "target_ref": params.get("target_ref"),
             "expected_new_count": int(params["count"]) if operation in {"insert", "replace"} else 0,
             "crop_xyxy_pixels": crop_box, "mask_xyxy_pixels": bounds, "proposals": proposals}

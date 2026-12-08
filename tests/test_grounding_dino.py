@@ -38,12 +38,15 @@ class GroundingDinoTests(TestCase):
             report = propose_flux_boxes(predictor, source, follow_up, mask_path, MR, SETTINGS)
             crop, query = predictor.predict.call_args.args
             self.assertEqual((crop.size, query), ((40, 40), "bus."))
-            self.assertEqual(report["status"], "needs_review")
+            self.assertEqual(report["status"], "approved")
             self.assertEqual(report["expected_new_count"], 1)
             proposal, = report["proposals"]
             self.assertEqual(proposal["box_xywh_norm"], [0.45, 0.45, 0.1, 0.1])
             self.assertEqual(proposal["box_xyxy_pixels"], [40, 40, 50, 50])
             self.assertEqual(proposal["mask_coverage"], 1.0)
+            predictor.predict.return_value = []
+            empty = propose_flux_boxes(predictor, source, follow_up, mask_path, MR, SETTINGS)
+            self.assertEqual((empty["status"], empty["proposals"]), ("approved", []))
 
     def test_cli_proposes_only_for_a_fresh_pass_and_preserves_existing_reviews(self):
         with TemporaryDirectory() as temporary:
@@ -87,5 +90,5 @@ class GroundingDinoTests(TestCase):
                 model.return_value.predict.assert_called_once()
             lines = selection.with_suffix(".flux-box-proposals.jsonl").read_text(encoding="utf-8").splitlines()
             self.assertEqual({row["image_id"]: row["status"] for row in map(json.loads, lines)},
-                             {"passed": "needs_review", "stale": "stale_validation"})
+                             {"passed": "approved", "stale": "stale_validation"})
             self.assertEqual(review_path.read_bytes(), review_bytes)

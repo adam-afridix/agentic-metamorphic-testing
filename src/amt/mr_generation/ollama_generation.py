@@ -177,11 +177,11 @@ class OllamaStages:
 
     def compare_images(self, messages: list[dict], response_type: type[StructuredDecision], *,
                        source_image: str, follow_up_image: str, stage: str,
-                       release_model: bool = True) -> StructuredDecision:
+                       release_model: bool = True, max_tokens: int | None = None) -> StructuredDecision:
         response = self._chat(
             messages, response_type.model_json_schema(),
             encoded_images=[source_image, follow_up_image], temperature=0.0,
-            stage=stage, release_model=release_model, think=False,
+            stage=stage, release_model=release_model, think=False, max_tokens=max_tokens,
         )
         try:
             return response_type.model_validate_json(response)
@@ -200,7 +200,7 @@ class OllamaStages:
     def _chat(self, messages: list[dict], schema: dict, *, encoded_image: str | None = None,
               encoded_images: list[str] | None = None,
               temperature: float, stage: str, release_model: bool = False, think: bool | None = None,
-              seed: int | None = None) -> str:
+              seed: int | None = None, max_tokens: int | None = None) -> str:
         if encoded_image is not None:
             encoded_images = [encoded_image]
         if encoded_images:
@@ -218,6 +218,8 @@ class OllamaStages:
             body["think"] = think
         if seed is not None:
             body["options"]["seed"] = seed
+        if max_tokens is not None:
+            body["options"]["num_predict"] = max_tokens
         with model_call(stage, self.model) as call:
             if call is not None:
                 logged_messages = []

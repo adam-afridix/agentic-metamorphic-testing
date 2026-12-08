@@ -42,9 +42,9 @@ def scenario_messages(mr: dict, mask_bounds: list[float] | None) -> list[dict]:
             {"role": "user", "content": json.dumps(context, ensure_ascii=False)}]
 
 
-def encode_image(path: Path, max_edge: int) -> str:
+def encode_image(path: Path, max_edge: int, crop: tuple[int, int, int, int] | None = None) -> str:
     with Image.open(path) as original, BytesIO() as buffer:
-        image = original.convert("RGB")
+        image = (original.crop(crop) if crop else original).convert("RGB")
         image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
         image.save(buffer, format="PNG")
         return base64.b64encode(buffer.getvalue()).decode("ascii")

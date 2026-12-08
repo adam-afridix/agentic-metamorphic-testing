@@ -285,6 +285,8 @@ def run_index():
     for path in sorted(OUTPUTS.rglob("*.jsonl")):
         if not within(path, OUTPUTS):
             continue
+        if any(part.endswith(".retry-edits") for part in path.relative_to(OUTPUTS).parts[:-1]):
+            continue
         match = SELECTION_FILE.fullmatch(path.stem)
         if match:
             base, iteration, stage = match.groups()
@@ -311,6 +313,10 @@ def run_detail(files):
             continue
         for image_id, record in records(files[stage]).items():
             case = cases.setdefault(image_id, {"id": image_id, "stages": []})
+            if stage == "flux-box-proposals" and record.get("status") == "needs_review" and isinstance(
+                record.get("proposals"), list
+            ):
+                record = {**record, "status": "approved"}
             entry = {"key": stage or "candidates", "name": title, "record": record}
             case["stages"].append(entry)
             if isinstance(record.get("iteration"), int):
@@ -326,6 +332,9 @@ def run_detail(files):
                 follow_up = image_url(record.get("follow_up_path"))
                 if follow_up or record.get("test_route") == "horizontal_flip_fallback":
                     case["followUp"] = follow_up
+                if record.get("test_route") == "recovered_mr":
+                    case["quality"] = record.get("recovery_validation")
+                    case["mask"] = image_url(record.get("mask_path"))
             source = image_url(record.get("source_path"))
             if source:
                 case["original"] = source
@@ -334,8 +343,12 @@ def run_detail(files):
                 if follow_up:
                     entry["image"] = follow_up
                     case["followUp"] = follow_up
+                    case["selectedEdit"] = follow_up
             if stage == "segmentation":
                 case["mask"] = image_url(record.get("mask_path"))
+                if case["mask"]:
+                    entry["image"] = case["mask"]
+    traces = None
     for image_id, case in cases.items():
         if "original" not in case and re.fullmatch(r"[\w-]+", image_id):
             for folder in TEST_IMAGES:
@@ -343,6 +356,14 @@ def run_detail(files):
                 if url:
                     case["original"] = url
                     break
+        detector = case.get("detector", {})
+        if case.get("selectedEdit") and detector.get("test_route") == "horizontal_flip_fallback":
+            primary = detector.get("primary_test", {})
+            if primary.get("status") == "inconclusive" and "follow_up_predictions" not in primary:
+                if traces is None:
+                    traces = trace_directories(files[""])
+                primary = recorded_primary_detector(traces, image_id, case["selectedEdit"], primary)
+            case["primaryDetector"] = primary
         add_missed_boxes(case)
     return list(cases.values())
 
@@ -398,7 +419,9 @@ def add_missed_boxes(case):
                 for item in items if item["instance_ref"] not in matches and (box := annotation_box(item))]
 
     follow_up = []
-    if detector.get("test_route") == "horizontal_flip_fallback":
+    if detector.get("test_route") == "recovered_mr":
+        follow_up = detector.get("follow_up_annotations", [])
+    elif detector.get("test_route") == "horizontal_flip_fallback":
         for item in annotations:
             x, y, width, height = item["box_xywh_norm"]
             follow_up.append({**item, "box_xywh_norm": [1 - x, y, width, height]})
@@ -426,6 +449,24 @@ def trace_directories(candidate_path):
 def trace_directory(candidate_path):
     traces = trace_directories(candidate_path)
     return traces[-1] if traces else None
+
+
+def recorded_primary_detector(traces, image_id, follow_up_url, primary):
+    for trace in reversed(traces):
+        folder = trace / ("image-" + quote(image_id, safe=""))
+        for path in sorted(folder.glob("*-selected-mr-detector-result.json"), reverse=True):
+            if not trace_asset(path):
+                continue
+            try:
+                record = json.loads(path.read_text(encoding="utf-8")).get("output", {})
+            except (OSError, ValueError):
+                continue
+            if (isinstance(record, dict) and record.get("detector_pair_sha256") == primary.get("detector_pair_sha256")
+                    and image_url(record.get("follow_up_path")) == follow_up_url
+                    and isinstance(record.get("follow_up_predictions"), list)):
+                return {**primary, "source_predictions": record.get("source_predictions"),
+                        "follow_up_predictions": record["follow_up_predictions"]}
+    return primary
 
 
 def trace_asset(path):
@@ -614,6 +655,8 @@ class Workspace(HTTPServer):
     shared_network = None
 
     def launch(self, preset, limit, upload=None):
+        import yaml
+
         if self.process is not None and self.process.poll() is None:
             raise RuntimeError("A pipeline run is already active.")
         folder = OUTPUTS / "workspace" / uuid4().hex[:12]
@@ -621,14 +664,15 @@ class Workspace(HTTPServer):
             raise RuntimeError("Workspace output folder is outside the artifact directory.")
         folder.mkdir(parents=True)
         snapshot = folder / "config.yaml"
+        config_path = ROOT / "config.yaml"
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        settings = config["mr_generation"]
+        detector_fallback = preset == "full" and settings.get("detector_test", {}).get("horizontal_flip_fallback", False)
         if upload:
-            import yaml
-
-            config = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))
-            config["mr_generation"]["dataset_root"] = upload.relative_to(ROOT).as_posix()
+            settings["dataset_root"] = upload.relative_to(ROOT).as_posix()
             snapshot.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
         else:
-            shutil.copyfile(ROOT / "config.yaml", snapshot)
+            shutil.copyfile(config_path, snapshot)
         manifest = folder / "run.json"
         metadata = {"preset": preset, "limit": limit, "createdAt": time(), "exitCode": None}
         if upload:
@@ -648,6 +692,7 @@ class Workspace(HTTPServer):
             raise
         self.run_folder = folder
         self.preset = preset
+        self.detector_fallback = detector_fallback
         self.limit = limit
         self.started = monotonic()
         self.finished = None
@@ -671,7 +716,7 @@ class Workspace(HTTPServer):
             except (OSError, ValueError):
                 pass
         return {"folder": self.run_folder.relative_to(OUTPUTS).as_posix(), "limit": self.limit,
-                "preset": self.preset,
+                "preset": self.preset, "detectorFallback": self.detector_fallback,
                 "elapsed": int((self.finished or monotonic()) - self.started),
                 "exitCode": exit_code, "log": tail, "progress": progress}
 

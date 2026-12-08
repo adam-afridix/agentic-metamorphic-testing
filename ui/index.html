@@ -90,11 +90,16 @@
         </figure>
         <div class="image-link" aria-hidden="true">↓</div>
         <figure class="surface image-card">
-          <figcaption><span class="image-dot follow-dot"></span>Follow-up</figcaption>
+          <figcaption><span class="image-dot follow-dot"></span><span id="follow-caption">Follow-up</span></figcaption>
+          <div id="pair-choice" class="pair-choice" role="group" aria-label="Follow-up image" hidden>
+            <button id="view-selected-edit" type="button" aria-pressed="true">Applied edit</button>
+            <button id="view-fallback" type="button" aria-pressed="false">YOLO fallback</button>
+          </div>
           <div class="follow-frame">
             <div class="image" id="follow-up"><span>No follow-up recorded</span></div>
             <span id="follow-verdict" class="detector-mark image-verdict" hidden></span>
           </div>
+          <p id="pair-note" class="pair-note muted" hidden></p>
           <div class="overlays">
             <label hidden><input id="mask" type="checkbox"> Edit mask</label>
             <label hidden><input id="boxes" type="checkbox" checked> <span class="prediction-label">YOLO predictions</span></label>

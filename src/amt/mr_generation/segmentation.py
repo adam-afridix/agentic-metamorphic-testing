@@ -6,7 +6,7 @@ import json
 from math import ceil, floor
 from pathlib import Path
 from statistics import median
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import SimpleNamespace
 
 import cv2
@@ -82,11 +82,12 @@ def configure_dinat_attention() -> None:
 
 
 class OneFormerMasks:
-    def __init__(self, settings: dict, project_root: Path):
+    def __init__(self, settings: dict, project_root: Path, recovery=None):
         self.settings = settings
         self.checkpoint = project_root / settings["checkpoint_dir"]
         self.model = None
         self.peak_vram_bytes = None
+        self.recovery = recovery
 
     def load(self) -> None:
         if not (self.checkpoint / "config.json").is_file():
@@ -203,11 +204,42 @@ class OneFormerMasks:
         model_class = COCO_ALIASES.get(source_class, source_class)
         if model_class not in self.label_ids:
             raise MaskNeedsReview(f"OneFormer has no instance class for {source_class}")
-        result = self.predict(image, "instance")
+        full = (0, 0, image.width, image.height)
+        try:
+            return self.match_target(image, target, self.predict(image, "instance"), full)
+        except MaskNeedsReview as error:
+            if self.recovery is None:
+                raise
+            reasons = [str(error)]
+        left, top, right, bottom = pixel_box(target, image)
+        seen = {full}
+        with Image.open(image.image_path) as source, TemporaryDirectory() as work:
+            for scale in self.recovery.options["mask_crop_scales"]:
+                pad = max(32, ceil(max(right - left, bottom - top) * scale))
+                crop = (max(0, left - pad), max(0, top - pad),
+                        min(image.width, right + pad), min(image.height, bottom + pad))
+                if crop in seen:
+                    continue
+                seen.add(crop)
+                path = Path(work) / "target.png"
+                source.crop(crop).save(path)
+                view = TestImage(image.image_id, path, crop[2] - crop[0], crop[3] - crop[1], [])
+                try:
+                    mask, details = self.match_target(image, target, self.predict(view, "instance"), crop)
+                except MaskNeedsReview as error:
+                    reasons.append(str(error))
+                else:
+                    return mask, {**details, "rejected_mask_attempts": reasons}
+        raise MaskNeedsReview("; ".join(dict.fromkeys(reasons)))
+
+    def match_target(self, image, target, result, crop):
+        source_class = target["class_name"]
+        model_class = COCO_ALIASES.get(source_class, source_class)
         if result["segmentation"] is None:
             raise MaskNeedsReview("OneFormer found no instances")
         segments = result["segmentation"].numpy()
         target_box = pixel_box(target, image)
+        left, top, right, bottom = crop
         matches = []
         for segment in result["segments_info"]:
             if segment["label_id"] != self.label_ids[model_class]:
@@ -215,23 +247,36 @@ class OneFormerMasks:
             ys, xs = np.nonzero(segments == segment["id"])
             if not xs.size:
                 continue
-            mask_box = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
-            matches.append((box_iou(target_box, mask_box), segment))
+            mask_box = (left + int(xs.min()), top + int(ys.min()),
+                        left + int(xs.max()) + 1, top + int(ys.max()) + 1)
+            matches.append((box_iou(target_box, mask_box), segment, mask_box))
         matches.sort(key=lambda match: match[0], reverse=True)
-        if not matches or matches[0][0] < self.settings["target_box_iou_threshold"]:
+        threshold = self.settings["target_box_iou_threshold"]
+        minimum = (self.recovery.options["relaxed_mask_iou"] if self.recovery else threshold)
+        if not matches or matches[0][0] < min(minimum, threshold):
             raise MaskNeedsReview("No predicted instance matches the target annotation closely enough")
         if len(matches) > 1 and matches[0][0] - matches[1][0] < self.settings["target_box_iou_margin"]:
             raise MaskNeedsReview("Multiple predicted instances could match the target annotation")
-        iou, segment = matches[0]
-        mask = segments == segment["id"]
+        iou, segment, mask_box = matches[0]
+        mask = np.zeros((image.height, image.width), dtype=bool)
+        mask[top:bottom, left:right] = segments == segment["id"]
         for other in image.instances:
             if other["instance_ref"] == target["instance_ref"]:
                 continue
             x0, y0, x1, y1 = pixel_box(other, image)
             if mask[y0:y1, x0:x1].any():
                 raise MaskNeedsReview(f"Target mask touches protected annotation {other['instance_ref']}")
+        corroborated = iou < threshold
+        if corroborated:
+            try:
+                confirmed = self.recovery.confirm_mask(image, target, crop, mask_box, minimum)
+            except (ImportError, OSError, RuntimeError, ValueError) as error:
+                raise MaskNeedsReview(f"Independent mask check unavailable: {error}") from error
+            if not confirmed:
+                raise MaskNeedsReview("Grounding DINO did not corroborate the lower-IoU mask")
         return mask, {"target_ref": target["instance_ref"], "target_box_iou": iou,
-                      "instance_score": segment["score"], "segment_id": segment["id"]}
+                      "instance_score": segment["score"], "segment_id": segment["id"],
+                      "segmentation_crop_xyxy": crop, "independently_corroborated": corroborated}
 
     def insertion_mask(self, image: TestImage, parameters: dict) -> tuple[np.ndarray, dict]:
         class_name = parameters["class_name"]

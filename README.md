@@ -323,9 +323,9 @@ result is saved at source dimensions in the adjacent `.instruct-edits`
 directory. The `.instruct.jsonl` log includes the original instruction, actual
 inference size, settings, and CUDA memory measurements when available.
 
-Each generated image requires review before detector scoring. Verify that the
-instruction took effect and that the labeled objects are still visible and
-aligned. The executor writes the PNG and review record for that step.
+An appearance edit needs independent evidence that each original label still
+matches a visible object. With automatic recovery enabled, the full pipeline
+checks label positions with Grounding DINO and checks the scene with Qwen3-VL.
 
 ### Validate scenario alignment
 
@@ -434,9 +434,16 @@ annotations are available. Video MRs require a sequence and an oracle for
 tracking or temporal behavior.
 
 When `horizontal_flip_fallback` is enabled, a full run uses the first
-`--limit` dataset images as its test set, including when resuming. An image
-whose selected edit cannot yield a conclusive verdict gets a horizontal flip
-with analytically mirrored boxes. The fallback passes when YOLO matches at
+`--limit` dataset images as its test set, including when resuming. With
+`automatic_recovery.enabled`, it retries weak OneFormer masks on up to two
+target crops. A mask below the normal IoU threshold needs corroboration from
+Grounding DINO and still needs to pass the neighboring-object check. Uncertain
+validation checks receive one retry. The pipeline can use up to three eligible
+MRs and two edit seeds per diffusion MR. It keeps the first conclusive YOLO
+verdict, including potential violations.
+
+When these attempts yield no conclusive verdict, the pipeline uses a horizontal
+flip with analytically mirrored boxes. The fallback passes when YOLO matches at
 least one eligible label in each view and retains every eligible source match.
 It fails when either view misses every eligible label or a source match is
 lost. Images with no suitable labels remain inconclusive. The output records
@@ -482,13 +489,22 @@ python main.py --validate-all --propose-flux-boxes --iteration 1 --limit 5
 
 Run just `--propose-flux-boxes` if validation is already saved. The model
 queries the MR class on a padded crop from the edited image and saves boxes
-overlapping the FLUX mask to `.flux-box-proposals.jsonl`. Each proposal
-includes full-image coordinates, confidence, and overlapping source IDs for
-review. The default device uses CUDA when available. When combined with
+overlapping the FLUX mask to `.flux-box-proposals.jsonl`. A successful call
+is marked `approved`, even when it finds zero boxes. Each proposal includes
+full-image coordinates, confidence, and overlapping source IDs. Automatic
+follow-up label verification runs separately. The default device uses CUDA when available. When combined with
 editing, the entry point releases the diffusion pipelines before the proposal
 stage.
 
-Store reviewed diffusion annotations in the matching
+The automatic verifier checks that pixels outside a FLUX mask are identical.
+It carries over labels unaffected by the mask. Inside it, independent
+localization and visual or segmentation checks verify affected objects.
+Grounding DINO and OneFormer can verify a new object's box without using YOLO's
+predictions. The verifier records its evidence and binds approved annotations
+to the exact image pair before YOLO runs. Insufficient evidence sends the
+pipeline to the next eligible attempt.
+
+To supply externally verified annotations, use the matching
 `.reviewed-follow-up.jsonl` file. Each approved row must contain `status:
 approved`, `image_id`, `mr_id`, and the `detector_pair_sha256` from the
 validation summary. Add an `annotations` list with each visible object's
