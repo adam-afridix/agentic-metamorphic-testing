@@ -15,6 +15,7 @@ VisDrone2019-DET-test-dev/
 
 # Reference papers
 *.pdf
+!/docs/poster/FYPPoster-F26-216-Metamorph.pdf
 
 # Run outputs
 runs/
