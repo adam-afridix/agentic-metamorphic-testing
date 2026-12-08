@@ -192,7 +192,7 @@ class AttemptMemory:
                            ("model", "cosine_similarity", "after_similarity_gain", "after_vs_before_margin_gain",
                             "support_counts") if key in record}
         evidence[check]["reason"] = reason(record.get("reason"))
-        status = "needs_review" if record["status"] == "error" else record["status"]
+        status = "needs_review" if record["status"] in {"error", "unverified"} else record["status"]
         db.execute(f"UPDATE attempts SET {check} = ?, validation_evidence_json = ? WHERE id = ?",
                    (status, serialized(evidence), attempt_id))
         self.refresh_quality(db, attempt_id)
@@ -228,7 +228,8 @@ class AttemptMemory:
     def detector(self, attempt_id, record, gate) -> None:
         tested = {key: record[key] for key in ("checkpoint_sha256", "detector_settings", "source_predictions",
                   "follow_up_predictions", "source_matches", "follow_up_matches", "lost_instances",
-                  "missed_added_instances", "residual_removed_predictions", "untested_targets") if key in record}
+                  "missed_added_instances", "residual_removed_predictions", "untested_targets", "test_route",
+                  "lost_classes") if key in record}
         tested["reason"] = reason(record.get("reason"))
         with self.connection(write=True) as db:
             # The published gate binds the required statuses to the same image pair.
@@ -243,11 +244,13 @@ class AttemptMemory:
                           ELSE 'pass' END, detector_status = ?, detector_json = ? WHERE id = ?""",
                        (record["status"], serialized(tested), attempt_id))
 
-    def history(self, image, candidates=()) -> list[dict]:
+    def history(self, image, candidates=(), *, prior_images=None) -> list[dict]:
         features = scene_features(image)
         operations = sorted({item.parameters["operation"] for item in candidates if item.parameters.get("operation")})
         classes = sorted({*features["class_counts"], *(item.parameters["class_name"] for item in candidates
                                                        if item.parameters.get("class_name"))})
+        prior_scope = "" if prior_images is None else "AND image_id IN (SELECT value FROM json_each(?))"
+        prior_args = () if prior_images is None else (serialized(sorted(prior_images)),)
         with self.connection() as db:
             previous = db.execute("""SELECT * FROM attempts WHERE scope = ? AND image_id = ?
                                      ORDER BY iteration DESC, id DESC LIMIT ?""",
@@ -256,14 +259,98 @@ class AttemptMemory:
                 operation_slots = ",".join("?" for _ in operations) or "NULL"
                 class_slots = ",".join("?" for _ in classes) or "NULL"
                 similar = db.execute(f"""SELECT * FROM attempts WHERE scope = ? AND image_id != ?
-                    AND quality_status != 'pending'
+                    AND quality_status != 'pending' {prior_scope}
                     AND (operation IN ({operation_slots}) OR target_class IN ({class_slots})
                          OR (size_band = ? AND edge_band = ?))
-                    ORDER BY CASE WHEN size_band = ? AND edge_band = ? THEN 0 ELSE 1 END, id DESC LIMIT ?""",
-                    (self.scope, image.image_id, *operations, *classes, features["size_band"], features["edge_band"],
+                    ORDER BY detector_status IN ('satisfied', 'potential_violation') DESC,
+                             CASE WHEN size_band = ? AND edge_band = ? THEN 0 ELSE 1 END, id DESC LIMIT ?""",
+                    (self.scope, image.image_id, *prior_args, *operations, *classes, features["size_band"], features["edge_band"],
                      features["size_band"], features["edge_band"], self.history_limit - len(previous))).fetchall()
                 previous.extend(similar)
-        return [self.prompt_record(row, same_image=row["image_id"] == image.image_id) for row in previous]
+            if len(previous) < self.history_limit:
+                included = {row["id"] for row in previous}
+                recent = db.execute(f"""SELECT * FROM attempts WHERE scope = ? AND image_id != ? {prior_scope}
+                    AND quality_status = 'pass' AND detector_status IN ('satisfied', 'potential_violation')
+                    ORDER BY id DESC LIMIT ?""", (self.scope, image.image_id, *prior_args, self.history_limit)).fetchall()
+                previous.extend(row for row in recent if row["id"] not in included)
+        return [self.prompt_record(row, same_image=row["image_id"] == image.image_id)
+                for row in previous[:self.history_limit]]
+
+    def coverage_summary(self, image, *, prior_images=None) -> dict:
+        """Summarize unique conclusive pairs and keep flip fallbacks separate."""
+        prior_scope = "" if prior_images is None else "AND image_id IN (SELECT value FROM json_each(?))"
+        prior_args = () if prior_images is None else (serialized(sorted(prior_images)),)
+        with self.connection() as db:
+            rows = db.execute(f"""SELECT pair_sha256, operation, size_band, edge_band, detector_status,
+                       json_extract(mr_json, '$.type') AS mr_type,
+                       json_extract(detector_json, '$.test_route') AS route
+                FROM attempts WHERE scope = ? AND image_id != ? {prior_scope} AND pair_sha256 IS NOT NULL
+                    AND quality_status = 'pass' AND detector_status IN ('satisfied', 'potential_violation')
+                ORDER BY id""", (self.scope, image.image_id, *prior_args)).fetchall()
+        unique = {row["pair_sha256"]: row for row in rows}
+        by_type = dict.fromkeys(("code_image", "flux_masked_edit", "instruct_edit"), 0)
+        by_operation = Counter()
+        slice_tests = Counter()
+        slice_failures = Counter()
+        fallbacks = 0
+        for row in unique.values():
+            if row["route"] == "horizontal_flip_fallback":
+                fallbacks += 1
+                continue
+            if row["mr_type"] not in by_type or not row["operation"]:
+                continue
+            by_type[row["mr_type"]] += 1
+            by_operation[row["operation"]] += 1
+            scene_slice = (row["operation"], row["size_band"], row["edge_band"])
+            slice_tests[scene_slice] += 1
+            if row["detector_status"] == "potential_violation":
+                slice_failures[scene_slice] += 1
+        return {"conclusive_pairs_by_edit_type": by_type,
+                "most_tested_operations": dict(by_operation.most_common(5)),
+                "failure_slices": [{"operation": key[0], "scene_box_size": key[1], "scene_edge_band": key[2],
+                                    "violations": count, "conclusive_pairs": slice_tests[key]}
+                                   for key, count in slice_failures.most_common(3)],
+                "conclusive_flip_fallbacks": fallbacks}
+
+    def candidate_evidence(self, image, candidates, *, prior_images=None) -> dict[str, dict]:
+        """Match attempts to each blind candidate's edit type, operation and target class."""
+        prior_scope = "" if prior_images is None else "AND image_id IN (SELECT value FROM json_each(?))"
+        prior_args = () if prior_images is None else (serialized(sorted(prior_images)),)
+        evidence = {}
+        with self.connection() as db:
+            for candidate_id, candidate in candidates.items():
+                operation = candidate.parameters.get("operation")
+                features = scene_features(image, candidate.model_dump())
+                targeted = candidate.parameters.get("class_name") or candidate.parameters.get("target_ref")
+                target_class = features["target_class"] if targeted else None
+                matches = f"""FROM attempts WHERE scope = ? AND operation = ?
+                    AND json_extract(mr_json, '$.type') = ? AND quality_status != 'pending'
+                    AND (? IS NULL OR target_class = ?)
+                    AND (image_id = ? OR (image_id != ? {prior_scope}))"""
+                match_args = (self.scope, operation, candidate.type, target_class, target_class,
+                              image.image_id, image.image_id, *prior_args)
+                rows = db.execute(f"""SELECT * {matches}
+                    ORDER BY (image_id = ?) DESC,
+                             detector_status IN ('satisfied', 'potential_violation') DESC,
+                             (size_band IS ? AND edge_band IS ?) DESC, id DESC LIMIT ?""",
+                    (*match_args, image.image_id,
+                     features["size_band"], features["edge_band"], min(2, self.history_limit))).fetchall()
+                tested = db.execute(f"""SELECT
+                        coalesce(json_extract(detector_json, '$.test_route'), '') = 'horizontal_flip_fallback' AS fallback,
+                        count(DISTINCT pair_sha256) AS conclusive_pairs,
+                        count(DISTINCT CASE WHEN detector_status = 'potential_violation' THEN pair_sha256 END) AS violations
+                    {matches} AND quality_status = 'pass' AND detector_status IN ('satisfied', 'potential_violation')
+                    GROUP BY fallback""", match_args).fetchall()
+                counts = {row["fallback"]: (row["conclusive_pairs"], row["violations"]) for row in tested}
+                pairs, violations = counts.get(0, (0, 0))
+                flips, flip_violations = counts.get(1, (0, 0))
+                evidence[candidate_id] = {
+                    "matched_prior_attempts": [self.prompt_record(row, same_image=row["image_id"] == image.image_id)
+                                               for row in rows],
+                    "matched_test_counts": {"conclusive_pairs": pairs, "violations": violations,
+                                           "flip_fallbacks": flips, "flip_fallback_violations": flip_violations},
+                }
+        return evidence
 
     @staticmethod
     def prompt_record(row, *, same_image: bool) -> dict:
@@ -272,15 +359,18 @@ class AttemptMemory:
                   for key in CHECKS if row[key] not in {"pending", "not_applicable"}}
         detector = json.loads(row["detector_json"] or "{}")
         detector_result = row["detector_status"] if row["quality_status"] == "pass" else "not_run"
-        params = json.loads(row["mr_json"]).get("parameters", {})
+        mr = json.loads(row["mr_json"])
+        params = mr.get("parameters", {})
         scene = json.loads(row["scene_json"])
         return {"same_image": same_image, "iteration": row["iteration"], "attempt": row["attempt_number"],
-                "operation": row["operation"], "target_class": row["target_class"],
+                "edit_type": mr.get("type"), "operation": row["operation"], "target_class": row["target_class"],
                 "target_ref": params.get("target_ref") if same_image else None,
                 "parameters": {key: value for key, value in params.items() if type(value) in {int, float, bool}},
                 "scene": {"size": row["size_band"], "edge": row["edge_band"], "objects": scene.get("object_count")},
                 "edit": row["edit_status"], "edit_reason": row["edit_reason"], "checks": checks,
                 "quality": row["quality_status"], "detector": detector_result,
+                "tested_route": detector.get("test_route") if detector_result != "not_run" else None,
                 "detector_reason": reason(detector.get("reason"))[:160] if detector_result != "not_run" else "",
+                "lost_classes": detector.get("lost_classes", {}) if detector_result != "not_run" else {},
                 "lost_detections": len(detector.get("lost_instances", [])) if detector_result != "not_run" else 0,
                 "missed_additions": len(detector.get("missed_added_instances", [])) if detector_result != "not_run" else 0}

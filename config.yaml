@@ -51,7 +51,7 @@ mr_generation:
   automatic_recovery:
     enabled: true
     max_candidates: 3
-    max_edit_attempts: 2
+    max_edit_attempts: 3
     relaxed_mask_iou: 0.35
     mask_crop_scales: [1.0, 2.5]
     label_min_confidence: 0.40
@@ -84,6 +84,10 @@ mr_generation:
       awning-tricycle: [road]
       bus: [road]
       motor: [road]
+    insertion_alternate_surfaces:
+      car: [dirt-merged, gravel]
+      van: [dirt-merged, gravel]
+      truck: [dirt-merged, gravel]
   flux:
     model: "black-forest-labs/FLUX.1-Fill-dev"
     checkpoint_dir: "models/FLUX.1-Fill-dev"

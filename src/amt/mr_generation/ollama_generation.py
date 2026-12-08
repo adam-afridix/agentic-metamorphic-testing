@@ -99,9 +99,11 @@ class OllamaStages:
                             selected_entries: dict[str, str], *,
                             single_candidate: bool = False, release_model: bool = False,
                             history: list[dict] | None = None,
+                            coverage_summary: dict | None = None, goal: str | None = None,
                             prefer_automatic_oracle: bool = False) -> list[CandidateMR]:
         examples = "\n\n".join(selected_entries.values())
-        messages = build_messages(image, context, refs, examples, single_candidate=single_candidate, history=history)
+        messages = build_messages(image, context, refs, examples, single_candidate=single_candidate, history=history,
+                                  coverage_summary=coverage_summary, goal=goal)
         if prefer_automatic_oracle:
             messages[0]["content"] += (
                 "\nFor this detector run, use constant borders for rotations and translations to avoid copying "
@@ -129,7 +131,7 @@ class OllamaStages:
                 for number, candidate in enumerate(candidates, start=1):
                     validate_generated_candidate(candidate, image, number)
                 trace_result("MR proposal parsing", {"status": "accepted", "attempt": attempt,
-                             "model": self.model, "candidates": [item.model_dump() for item in candidates]})
+                             "model": self.model, "goal": goal, "candidates": [item.model_dump() for item in candidates]})
                 return candidates
             except ValueError as exc:
                 trace_result("MR proposal parsing", {"status": "rejected", "attempt": attempt,
@@ -150,14 +152,15 @@ class OllamaStages:
                     )},
                 ]
 
-    def select_candidate(self, messages: list[dict], candidate_ids: list[str]) -> SelectionDecision:
+    def select_candidate(self, messages: list[dict], candidate_ids: list[str], *,
+                         stage: str = "MR selection") -> SelectionDecision:
         schema = SelectionDecision.model_json_schema()
         null_choice = {"type": "null"}
         schema["properties"]["selected_candidate_id"] = {"anyOf": [
             {"type": "string", "enum": candidate_ids}, null_choice,
         ]} if candidate_ids else null_choice
         response = self._chat(
-            messages, schema, encoded_image=None, temperature=0.0, stage="MR selection",
+            messages, schema, encoded_image=None, temperature=0.0, stage=stage,
             release_model=True, think=False,
         )
         try:

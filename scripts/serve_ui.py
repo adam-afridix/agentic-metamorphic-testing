@@ -2,6 +2,7 @@
 import argparse
 from base64 import b64decode
 from functools import lru_cache
+from hashlib import sha256
 from io import BytesIO
 import json
 from math import isfinite
@@ -11,10 +12,11 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from ipaddress import IPv4Interface, ip_address
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
 from time import monotonic, time
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
@@ -24,6 +26,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from amt.mr_generation.visdrone_test_loader import read_annotations
+from amt.mr_generation.workspace_results import findings_csv, summarize_case, write_bundle, yolo_labels
 
 OUTPUTS = ROOT / "outputs" / "mr_generation"
 UPLOADS = OUTPUTS / "uploads"
@@ -33,6 +36,7 @@ TEST_IMAGES = tuple(
     for folder in dataset.glob("**/VisDrone2019-DET-test-dev/images")
 ) + (ROOT / "VisDrone2019-DET-test-dev" / "images",)
 ASSETS = {"/": "home.html", "/workspace": "index.html", "/new-run": "new-run.html", "/history": "history.html",
+          "/results": "results.html", "/results.js": "results.js", "/results.css": "results.css",
           "/screenshot": "screenshot.html", "/screenshot.js": "screenshot.js",
           "/app.js": "app.js", "/home.js": "home.js", "/run-pages.js": "run-pages.js", "/style.css": "style.css"}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -47,7 +51,7 @@ STAGES = {"": "Candidates", "selection": "MR selection", "code": "Code edit",
           "manipulation-verification": "Manipulation verification",
           "logical-alignment": "Logical alignment", "validation-summary": "Combined validation",
           "flux-box-proposals": "Grounding DINO proposals", "detector-tests": "YOLO comparison",
-          "reviewed-follow-up": "Annotation review"}
+          "reviewed-follow-up": "Follow-up label verification"}
 SELECTION_FILE = re.compile(r"(.+)\.selection-I(\d+)(?:\.([\w-]+))?")
 PRESETS = {
     "generate": [],
@@ -110,7 +114,7 @@ def configured_models():
     return [{"id": model, "roles": roles} for model, roles in models.items()]
 
 
-def readiness(preset, portable, upload=None):
+def readiness(preset, portable, upload=None, detector=None):
     flags = PRESETS[preset]
     response = {"steps": ["Describe the image and generate MR candidates",
                           *(PRESET_STEPS[flag] for flag in flags if flag in PRESET_STEPS)],
@@ -126,18 +130,25 @@ def readiness(preset, portable, upload=None):
         checks.append({"label": "Pipeline configuration", "state": "missing", "detail": str(error)})
         return response
     dataset = upload or ROOT / settings["dataset_root"]
-    response["dataset"] = "Uploaded image" if upload else str(settings["dataset_root"])
+    response["dataset"] = "Uploaded YOLO dataset" if upload else str(settings["dataset_root"])
     split = next((folder for folder in (dataset, *dataset.glob("**/VisDrone2019-DET-test-dev"))
                   if (folder / "images").is_dir() and (folder / "labels").is_dir()), None)
-    checks.append({"label": "Uploaded image and labels" if upload else "VisDrone dataset",
+    checks.append({"label": "Uploaded YOLO dataset" if upload else "VisDrone dataset",
                    "state": "ready" if split else "missing",
                    "detail": "Images and YOLO labels found." if split else "Could not find test-dev images/ and labels/."})
+    if upload and split:
+        response["image_count"] = sum(1 for path in (split / "images").iterdir()
+                                      if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS)
     if "--test-detector" in flags:
-        response["detector"] = settings.get("detector_test", {}).get("checkpoint")
+        response["detector"] = "Uploaded YOLO checkpoint" if detector else settings.get("detector_test", {}).get("checkpoint")
     for flag, (label, section, key) in CHECKPOINTS.items():
         if flag not in flags:
             continue
         value = settings.get(section, {}).get(key)
+        if flag == "--test-detector" and detector:
+            checks.append({"label": label, "state": "ready" if detector.is_file() else "missing",
+                           "detail": "Uploaded YOLO checkpoint" if detector.is_file() else "Uploaded checkpoint is missing."})
+            continue
         path = ROOT / value if value else None
         present = path and (path.is_file() or path.is_dir() and any(path.iterdir()))
         checks.append({"label": label, "state": "ready" if present else "missing",
@@ -198,6 +209,151 @@ def uploaded_dataset(upload_id):
     ).is_file():
         raise ValueError("This upload is unavailable. Choose the image and labels again.")
     return dataset
+
+
+def dataset_upload(upload_id):
+    if not isinstance(upload_id, str) or not re.fullmatch(r"[0-9a-f]{16}", upload_id):
+        raise ValueError("Choose a valid uploaded dataset.")
+    folder = UPLOADS / upload_id
+    if not within(folder, UPLOADS) or not (folder / "images").is_dir() or not (folder / "labels").is_dir():
+        raise ValueError("The uploaded dataset is unavailable. Upload it again.")
+    return folder
+
+
+def uploaded_model(model_id):
+    if not isinstance(model_id, str) or not re.fullmatch(r"[0-9a-f]{16}", model_id):
+        raise ValueError("Choose a valid uploaded YOLO checkpoint.")
+    path = (OUTPUTS / "uploaded-models" / f"{model_id}.pt").resolve()
+    if not within(path, OUTPUTS / "uploaded-models") or not path.is_file():
+        raise ValueError("The uploaded YOLO checkpoint is unavailable. Upload it again.")
+    return path
+
+
+def stream_upload(handler, folder, suffix):
+    """Stream one bounded raw upload to disk without buffering a model in RAM."""
+    name = unquote(handler.headers.get("X-Upload-Filename", ""))
+    if Path(name).name != name or not name.lower().endswith(suffix):
+        raise ValueError(f"Choose a {suffix} file.")
+    try:
+        length = int(handler.headers.get("Content-Length", "0"))
+    except ValueError as error:
+        raise ValueError("The upload size is invalid.") from error
+    if length <= 0:
+        raise ValueError("The selected file is empty.")
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    folder.chmod(0o700)
+    identifier = uuid4().hex[:16]
+    target = folder / f"{identifier}{suffix}"
+    temporary = folder / f".{identifier}.upload"
+    remaining = length
+    try:
+        with temporary.open("xb") as stream:
+            while remaining:
+                chunk = handler.rfile.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    raise ValueError("The upload ended early. Please try again.")
+                stream.write(chunk)
+                remaining -= len(chunk)
+        temporary.replace(target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return identifier, target
+
+
+def validate_yolo_dataset(archive_path, destination):
+    import yaml
+    from amt.mr_generation.visdrone_test_loader import CLASS_NAMES
+
+    with zipfile.ZipFile(archive_path) as archive:
+        entries = archive.infolist()
+        for entry in entries:
+            name = entry.filename.replace("\\", "/")
+            parts = Path(name).parts
+            mode = entry.external_attr >> 16
+            if name.startswith("/") or ".." in parts or (mode & 0o170000) == 0o120000:
+                raise ValueError("The ZIP contains an unsafe file path.")
+        with TemporaryDirectory(dir=UPLOADS) as temp_name:
+            root = Path(temp_name)
+            archive.extractall(root)
+            data_files = list(root.rglob("data.yaml")) + list(root.rglob("data.yml"))
+            image_dirs = [path for path in root.rglob("images") if path.is_dir()]
+            splits = [(images, images.parent / "labels") for images in image_dirs
+                      if (images.parent / "labels").is_dir()]
+            if not data_files or not splits:
+                raise ValueError("Use a YOLO ZIP with data.yaml and matching images/ and labels/ folders.")
+            test_splits = [pair for pair in splits if pair[0].parent.name.casefold() == "test"]
+            root_splits = [pair for pair in splits if pair[0].parent == root]
+            split = (test_splits[0] if len(test_splits) == 1 else root_splits[0] if len(root_splits) == 1
+                     else splits[0] if len(splits) == 1 else None)
+            if split is None:
+                raise ValueError("The ZIP contains multiple splits. Upload one test split with images/ and labels/.")
+            if data_files[0].stat().st_size > 1024 * 1024:
+                raise ValueError("data.yaml must be smaller than 1 MB.")
+            config = yaml.safe_load(data_files[0].read_text(encoding="utf-8"))
+            names = config.get("names") if isinstance(config, dict) else None
+            if isinstance(names, dict):
+                names = [names.get(index, names.get(str(index))) for index in range(len(CLASS_NAMES))]
+            if not isinstance(names, list) or names != CLASS_NAMES:
+                raise ValueError("Class names and order in data.yaml must match the ten VisDrone classes shown in the format guide.")
+            images, labels = split
+            candidates = sorted(path for path in images.iterdir() if path.is_file()
+                                and path.suffix.lower() in {".jpg", ".jpeg", ".png"})
+            if not candidates:
+                raise ValueError("The dataset has no supported images in images/.")
+            if len({image.stem for image in candidates}) != len(candidates):
+                raise ValueError("Each image must have a unique filename stem so its label file is unambiguous.")
+            for image in candidates:
+                label = labels / f"{image.stem}.txt"
+                if not label.is_file():
+                    raise ValueError(f"Missing label file for {image.name}.")
+                try:
+                    read_annotations(label, image.stem)
+                    from PIL import Image
+                    with Image.open(image) as pixels:
+                        pixels.verify()
+                except (ValueError, OSError) as error:
+                    raise ValueError(f"Could not validate {image.name} and its YOLO labels: {error}") from error
+                for line_number, line in enumerate(label.read_text(encoding="utf-8-sig").splitlines(), 1):
+                    fields = line.split()
+                    if not fields:
+                        continue
+                    try:
+                        cls, *box = fields
+                        values = [float(value) for value in box]
+                        valid = (0 <= int(cls) < len(CLASS_NAMES) and len(values) == 4
+                                 and all(isfinite(value) and 0 <= value <= 1 for value in values)
+                                 and values[2] > 0 and values[3] > 0)
+                    except (ValueError, OverflowError):
+                        valid = False
+                    if not valid:
+                        raise ValueError(f"Invalid YOLO box in {label.name}, line {line_number}.")
+            destination.mkdir(parents=True, mode=0o700)
+            shutil.copytree(images, destination / "images")
+            shutil.copytree(labels, destination / "labels")
+            shutil.copy2(data_files[0], destination / "data.yaml")
+            return len(candidates)
+
+
+def save_dataset_archive(archive_path):
+    UPLOADS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    identifier = uuid4().hex[:16]
+    destination = UPLOADS / identifier
+    if not zipfile.is_zipfile(archive_path):
+        raise ValueError("The dataset upload is not a readable ZIP archive.")
+    try:
+        image_count = validate_yolo_dataset(archive_path, destination)
+    except zipfile.BadZipFile as error:
+        raise ValueError("The dataset ZIP is damaged or incomplete.") from error
+    except Exception as error:
+        shutil.rmtree(destination, ignore_errors=True)
+        if error.__class__.__module__ == "yaml.error":
+            raise ValueError(f"Could not read data.yaml: {error}") from error
+        raise
+    except BaseException:
+        shutil.rmtree(destination, ignore_errors=True)
+        raise
+    return identifier, image_count
 
 
 def decode_image(contents):
@@ -286,6 +442,8 @@ def run_index():
         if not within(path, OUTPUTS):
             continue
         if any(part.endswith(".retry-edits") for part in path.relative_to(OUTPUTS).parts[:-1]):
+            continue
+        if path.parent.name.startswith("tmp") and (path.parent.parent / "run.json").is_file():
             continue
         match = SELECTION_FILE.fullmatch(path.stem)
         if match:
@@ -387,22 +545,17 @@ def add_missed_boxes(case):
     detector = case.get("detector", {})
     stages = {stage["key"]: stage["record"] for stage in case["stages"]}
     mask_result = stages.get("segmentation", {})
-    target_missed = mask_result.get("status") == "needs_review" and mask_result.get("reason") in {
-        "OneFormer found no instances",
-        "No predicted instance matches the target annotation closely enough",
-    }
+    target_missed = mask_result.get("status") in {"needs_review", "unverified"} and any(
+        reason in (mask_result.get("reason") or "") for reason in (
+            "OneFormer found no instances",
+            "No predicted instance matches the target annotation closely enough",
+        )
+    )
     has_matches = isinstance(detector.get("source_matches"), dict)
     if not case.get("original") or not (has_matches or target_missed):
         return
-    source_url = urlsplit(case["original"])
-    source = ROOT / parse_qs(source_url.query)["path"][0]
-    dataset = source.parent.parent
-    labels = dataset / "labels" / f"{source.stem}.txt"
-    if source.parent.name != "images" or not within(labels, dataset):
-        return
-    try:
-        annotations = read_annotations(labels, source.stem)
-    except (OSError, ValueError):
+    annotations = source_annotations(case.get("original"))
+    if annotations is None:
         return
     if target_missed:
         target_ref = (case.get("mr") or {}).get("parameters", {}).get("target_ref")
@@ -418,26 +571,95 @@ def add_missed_boxes(case):
         return [{**box, "edit_failure": item["instance_ref"] in failure_refs}
                 for item in items if item["instance_ref"] not in matches and (box := annotation_box(item))]
 
-    follow_up = []
-    if detector.get("test_route") == "recovered_mr":
-        follow_up = detector.get("follow_up_annotations", [])
-    elif detector.get("test_route") == "horizontal_flip_fallback":
-        for item in annotations:
-            x, y, width, height = item["box_xywh_norm"]
-            follow_up.append({**item, "box_xywh_norm": [1 - x, y, width, height]})
-    elif detector.get("mr_type") == "code_image":
-        edit = stages.get("code", {})
-        if edit.get("mr_id") == detector["mr_id"] and image_url(edit.get("image_path")) == case.get("followUp"):
-            follow_up = edit.get("annotations", [])
-    else:
-        review = stages.get("reviewed-follow-up", {})
-        if (review.get("status") == "approved" and review.get("mr_id") == detector["mr_id"]
-                and review.get("detector_pair_sha256") == detector.get("detector_pair_sha256")):
-            follow_up = review.get("annotations", [])
+    follow_up = follow_up_annotations(case, detector, stages, annotations)
     case["missedBoxes"] = {
         "source": missed(annotations, detector["source_matches"]),
-        "followUp": missed(follow_up, detector.get("follow_up_matches", {}), lost),
+        "followUp": missed(follow_up or [], detector.get("follow_up_matches", {}), lost),
     }
+
+
+def image_from_url(url):
+    if not url:
+        return None
+    fields = parse_qs(urlsplit(url).query)
+    if not fields.get("path"):
+        return None
+    path = (ROOT / fields["path"][0]).resolve()
+    return path if path.is_relative_to(ROOT) and readable_image(path) else None
+
+
+def source_annotations(url):
+    source = image_from_url(url)
+    if source is None or source.parent.name != "images":
+        return None
+    dataset = source.parent.parent
+    labels = dataset / "labels" / f"{source.stem}.txt"
+    if not within(labels, dataset):
+        return None
+    try:
+        return read_annotations(labels, source.stem)
+    except (OSError, ValueError):
+        return None
+
+
+def follow_up_annotations(case, detector, stages, annotations):
+    if detector.get("test_route") == "recovered_mr":
+        return detector.get("follow_up_annotations")
+    if detector.get("test_route") == "horizontal_flip_fallback":
+        return [{**item, "box_xywh_norm": [1 - x, y, width, height]}
+                for item in annotations for x, y, width, height in [item["box_xywh_norm"]]]
+    if detector.get("mr_type") == "code_image":
+        edit = stages.get("code", {})
+        if edit.get("mr_id") == detector.get("mr_id") and image_url(edit.get("image_path")) == case.get("followUp"):
+            return edit.get("annotations")
+        return None
+    review = stages.get("reviewed-follow-up", {})
+    if (review.get("status") == "approved" and review.get("mr_id") == detector.get("mr_id")
+            and detector.get("detector_pair_sha256")
+            and review.get("detector_pair_sha256") == detector.get("detector_pair_sha256")):
+        return review.get("annotations")
+    return None
+
+
+def result_entries(files, ids=None, *, comparisons=None):
+    """Read only the published comparison and the artifacts needed to interpret it."""
+    from PIL import Image
+
+    if "detector-tests" not in files:
+        return []
+    stages = {name: records(files[name]) for name in ("selection", "code", "reviewed-follow-up", "segmentation")
+              if name in files}
+    entries = []
+    comparisons = records(files["detector-tests"]) if comparisons is None else comparisons
+    for case_id, detector in comparisons.items():
+        if ids is not None and case_id not in ids:
+            continue
+        if not isinstance(detector.get("source_matches"), dict):
+            continue
+        case = {"id": case_id, "original": image_url(detector.get("source_path")),
+                "followUp": image_url(detector.get("follow_up_path"))}
+        original = image_from_url(case["original"])
+        source = source_annotations(case["original"])
+        if source is None:
+            continue
+        case_stages = {name: entries.get(case_id, {}) for name, entries in stages.items()}
+        follow_up = follow_up_annotations(case, detector, case_stages, source)
+        selected = case_stages.get("selection", {}).get("selected_mr") or {}
+        mr = detector.get("evaluated_mr") or selected
+        mask = detector.get("mask_path")
+        if detector.get("test_route") == "selected_mr" and detector.get("mr_type") == "flux_masked_edit":
+            mask = mask or case_stages.get("segmentation", {}).get("mask_path")
+        case["mask"] = image_url(mask)
+        try:
+            with Image.open(original) as image:
+                size = image.size
+        except (OSError, ValueError):
+            size = None
+        overview = summarize_case(case, detector, mr, source, follow_up, size)
+        entries.append((overview, {"source": original, "followUp": image_from_url(case["followUp"]),
+                                    "mask": image_from_url(case["mask"])},
+                        {"source": yolo_labels(source), "followUp": yolo_labels(follow_up) if overview["followUpReady"] else None}))
+    return entries
 
 
 def trace_directories(candidate_path):
@@ -626,7 +848,7 @@ def run_history(runs, active_job):
             meta.update(active_job)
         status = ("running" if active else "unknown") if "exitCode" in meta and meta["exitCode"] is None else "saved"
         if meta.get("exitCode") is not None:
-            status = "complete" if meta["exitCode"] == 0 else "errors"
+            status = "stopped" if meta.get("stopRequested") else "complete" if meta["exitCode"] == 0 else "errors"
         images = set().union(*(records(file) for file in files.values()))
         detectors = records(files["detector-tests"]) if "detector-tests" in files else {}
         counts = {"passed": 0, "violations": 0, "inconclusive": 0}
@@ -641,6 +863,7 @@ def run_history(runs, active_job):
         trace = trace_directory(candidate)
         summaries.append({"id": key, "images": len(images), "status": status, **counts,
                           "preset": meta.get("preset"), "limit": meta.get("limit"), "upload": meta.get("upload"),
+                          "dataset": meta.get("dataset"), "model": meta.get("model"),
                           "elapsed": meta.get("elapsed"), "date": run_date(files, meta),
                           "log": "/api/run-log?" + urlencode({"id": key})
                           if (candidate.parent / "run.log").is_file() else None,
@@ -654,7 +877,7 @@ class Workspace(HTTPServer):
     portable = False
     shared_network = None
 
-    def launch(self, preset, limit, upload=None):
+    def launch(self, preset, limit, upload=None, detector=None):
         import yaml
 
         if self.process is not None and self.process.poll() is None:
@@ -670,13 +893,21 @@ class Workspace(HTTPServer):
         detector_fallback = preset == "full" and settings.get("detector_test", {}).get("horizontal_flip_fallback", False)
         if upload:
             settings["dataset_root"] = upload.relative_to(ROOT).as_posix()
+        if detector:
+            settings["detector_test"]["checkpoint"] = detector.relative_to(ROOT).as_posix()
+        if upload or detector:
             snapshot.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
         else:
             shutil.copyfile(config_path, snapshot)
         manifest = folder / "run.json"
         metadata = {"preset": preset, "limit": limit, "createdAt": time(), "exitCode": None}
         if upload:
-            metadata["upload"] = upload.name
+            if (upload / "images" / "upload.png").is_file():
+                metadata["upload"] = upload.name
+            else:
+                metadata["dataset"] = upload.name
+        if detector:
+            metadata["model"] = detector.stem
         write_manifest(manifest, metadata)
         command = (["bash", "scripts/portable.sh", "run"] if self.portable
                    else [sys.executable, "-u", "main.py"])
@@ -696,7 +927,30 @@ class Workspace(HTTPServer):
         self.limit = limit
         self.started = monotonic()
         self.finished = None
+        self.stop_requested = False
+        self.run_metadata = metadata
+        self.manifest = manifest
         Thread(target=save_completion, args=(self.process, manifest, metadata, self.started), daemon=True).start()
+
+    def stop(self):
+        process = self.process
+        if process is None or process.poll() is not None:
+            return False
+        self.stop_requested = True
+        self.run_metadata["stopRequested"] = True
+        try:
+            process.terminate()
+        except ProcessLookupError:
+            return False
+        Thread(target=self._force_stop, args=(process,), daemon=True).start()
+        return True
+
+    @staticmethod
+    def _force_stop(process):
+        try:
+            process.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            process.kill()
 
     def job(self):
         if self.process is None:
@@ -718,7 +972,8 @@ class Workspace(HTTPServer):
         return {"folder": self.run_folder.relative_to(OUTPUTS).as_posix(), "limit": self.limit,
                 "preset": self.preset, "detectorFallback": self.detector_fallback,
                 "elapsed": int((self.finished or monotonic()) - self.started),
-                "exitCode": exit_code, "log": tail, "progress": progress}
+                "exitCode": exit_code, "stopping": self.stop_requested and exit_code is None,
+                "stopRequested": self.stop_requested, "log": tail, "progress": progress}
 
     def active_job(self):
         job = self.job()
@@ -728,17 +983,57 @@ class Workspace(HTTPServer):
 class Handler(BaseHTTPRequestHandler):
     timeout = 5
 
-    def respond(self, body, mime, status=200):
+    def respond(self, body, mime, status=200, *, etag=None):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
+        if etag:
+            self.send_header("ETag", etag)
+        if status != 304:
+            self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    def send_json(self, value, status=200):
-        self.respond(json.dumps(value).encode(), "application/json", status)
+    def send_json(self, value, status=200, *, etag=None):
+        self.respond(json.dumps(value).encode(), "application/json", status, etag=etag)
+
+    def download_results(self, data):
+        run_id, case_ids = data.get("run"), data.get("cases")
+        mode, kind = data.get("mode"), data.get("format")
+        if (not isinstance(run_id, str) or not isinstance(case_ids, list) or not case_ids
+                or not all(isinstance(item, str) for item in case_ids)
+                or mode not in ("baseline", "robustness") or kind not in ("training", "findings", "evidence")):
+            raise ValueError("Choose results and a download format.")
+        files = run_index().get(run_id)
+        if files is None:
+            raise ValueError("This run is no longer available.")
+        entries = result_entries(files, set(case_ids))
+        if not entries:
+            raise ValueError("No published cases match this selection.")
+        if kind == "training":
+            ready = "sourceReady" if mode == "baseline" else "followUpReady"
+            entries = [entry for entry in entries if entry[0][ready]]
+            if not entries:
+                raise ValueError("This selection has no verified training labels.")
+        with TemporaryFile() as download:
+            if kind == "findings":
+                filename, mime = "metamorph-findings.csv", "text/csv; charset=utf-8"
+                small = True if data.get("small") is True else False if data.get("otherSizes") is True else None
+                download.write(findings_csv((entry[0] for entry in entries), mode, data.get("className"), small))
+            else:
+                filename, mime = f"metamorph-{kind}.zip", "application/zip"
+                write_bundle(download, entries, mode=mode, evidence=kind == "evidence", run_id=run_id)
+            size = download.tell()
+            download.seek(0)
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            shutil.copyfileobj(download, self.wfile)
 
     def local_request(self):
         port = self.server.server_port
@@ -763,13 +1058,48 @@ class Handler(BaseHTTPRequestHandler):
             runs = run_index()
             ordered_runs = sorted(runs, key=lambda key: run_date(runs[key], run_metadata(runs[key][""])), reverse=True)
             self.send_json({"runs": ordered_runs, "job": self.server.job(),
-                            "canLaunch": self.local_request(), "presets": PRESET_NAMES, "reports": {
+                            "canLaunch": self.local_request(), "canStop": True,
+                            "presets": PRESET_NAMES, "reports": {
                 key: trace_url(trace / "index.html") for key, files in runs.items()
                 if (trace := trace_directory(files[""])) is not None
             }})
             return
         if route.path == "/api/models":
             self.send_json(configured_models())
+            return
+        if route.path == "/api/overview":
+            runs = run_index()
+            active = self.server.active_job()
+            choices = [key for key in runs if "detector-tests" in runs[key]
+                       or (active and active["preset"] == "full" and key.startswith(active["folder"] + "/"))]
+            choices.sort(key=lambda key: run_date(runs[key], run_metadata(runs[key][""])), reverse=True)
+            run_id = query.get("id", [None])[0] or next(iter(choices), None)
+            files = runs.get(run_id)
+            if files and run_id not in choices:
+                choices.append(run_id)
+            live = bool(active and run_id and run_id.startswith(active["folder"] + "/"))
+            planned = active["limit"] if live else run_metadata(files[""]).get("limit") if files else None
+            can_export = self.local_request()
+            revision = [run_id, choices, live, planned, can_export]
+            for stage in ("selection", "code", "reviewed-follow-up", "segmentation", "detector-tests"):
+                if files and stage in files:
+                    try:
+                        stat = files[stage].stat()
+                    except FileNotFoundError:
+                        continue
+                    revision.append((stage, stat.st_mtime_ns, stat.st_size))
+            etag = '"' + sha256(json.dumps(revision).encode()).hexdigest() + '"'
+            if self.headers.get("If-None-Match") == etag:
+                self.respond(b"", "application/json", 304, etag=etag)
+                return
+            comparisons = records(files["detector-tests"]) if files and "detector-tests" in files else {}
+            tested = sum(isinstance(row.get("source_predictions"), list)
+                         and isinstance(row.get("follow_up_predictions"), list) for row in comparisons.values())
+            self.send_json({"run": run_id if files else None, "runs": choices, "live": live,
+                            "planned": planned, "canExport": can_export,
+                            "tested": tested,
+                            "cases": [entry[0] for entry in result_entries(files, comparisons=comparisons)] if files else []},
+                           etag=etag)
             return
         if route.path == "/api/history":
             self.send_json({"runs": run_history(run_index(), self.server.active_job()),
@@ -793,11 +1123,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             try:
-                upload = uploaded_dataset(query.get("upload", [None])[0])
+                upload_id = query.get("upload", [None])[0]
+                dataset_id = query.get("dataset", [None])[0]
+                upload = uploaded_dataset(upload_id) if upload_id else dataset_upload(dataset_id) if dataset_id else None
+                detector_id = query.get("model", [None])[0]
+                detector = uploaded_model(detector_id) if detector_id else None
             except ValueError as error:
                 self.send_json({"error": str(error)}, 400)
                 return
-            self.send_json({**readiness(preset, self.server.portable, upload),
+            self.send_json({**readiness(preset, self.server.portable, upload, detector),
                             "running": self.server.active_job() is not None})
             return
         if route.path == "/api/run":
@@ -846,10 +1180,31 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_request() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
             self.send_error(403)
             return
-        if self.path not in {"/api/run", "/api/upload", "/api/screenshot"}:
+        if self.path not in {"/api/run", "/api/stop", "/api/upload", "/api/upload-dataset", "/api/upload-model",
+                             "/api/screenshot", "/api/results-export"}:
             self.send_error(404)
             return
         try:
+            if self.path in {"/api/upload-dataset", "/api/upload-model"}:
+                if self.headers.get_content_type() != "application/octet-stream":
+                    raise ValueError("Choose a ZIP dataset or a YOLO .pt checkpoint.")
+                if self.path == "/api/upload-dataset":
+                    UPLOADS.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    archive_id, archive_path = stream_upload(self, UPLOADS, ".zip")
+                    try:
+                        dataset_id, images = save_dataset_archive(archive_path)
+                    finally:
+                        archive_path.unlink(missing_ok=True)
+                    self.send_json({"dataset": dataset_id, "images": images}, 201)
+                else:
+                    identifier, path = stream_upload(self, OUTPUTS / "uploaded-models", ".pt")
+                    with path.open("rb") as stream:
+                        signature = stream.read(4)
+                    if not (signature.startswith(b"PK") or signature[:1] == b"\x80"):
+                        path.unlink(missing_ok=True)
+                        raise ValueError("That file does not look like a PyTorch YOLO checkpoint (.pt).")
+                    self.send_json({"model": identifier, "filename": path.name}, 201)
+                return
             length = int(self.headers.get("Content-Length", 0))
             if self.path == "/api/screenshot":
                 if not 0 < length <= MAX_IMAGE_BYTES or self.headers.get_content_type() not in IMAGE_TYPES:
@@ -857,19 +1212,31 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"screenshot": save_screenshot(self.rfile.read(length))}, 201)
                 return
             maximum = 4 * ((MAX_IMAGE_BYTES + 2) // 3) + 6 * MAX_LABEL_BYTES + 128 if self.path == "/api/upload" else 1024
+            if self.path == "/api/results-export":
+                maximum = 256 * 1024
             if self.headers.get_content_type() != "application/json" or not 0 < length <= maximum:
                 raise ValueError("The request is empty, too large, or in an unsupported format.")
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Expected an object with the request fields.")
+            if self.path == "/api/stop":
+                if not self.server.stop():
+                    raise RuntimeError("There is no active run to stop.")
+                self.send_json({"stopping": True, "job": self.server.job()}, 202)
+                return
             if self.path == "/api/upload":
                 self.send_json({"upload": save_upload(data)}, 201)
+                return
+            if self.path == "/api/results-export":
+                self.download_results(data)
                 return
             preset, limit = data["preset"], data["limit"]
             if not isinstance(preset, str) or preset not in PRESETS or type(limit) is not int or not 1 <= limit <= 100:
                 raise ValueError("Choose a pipeline and an image limit from 1 to 100.")
-            upload = uploaded_dataset(data.get("upload"))
-            self.server.launch(preset, 1 if upload else limit, upload)
+            dataset_id, model_id = data.get("dataset"), data.get("model")
+            upload = uploaded_dataset(data.get("upload")) if data.get("upload") else dataset_upload(dataset_id) if dataset_id else None
+            detector = uploaded_model(model_id) if model_id else None
+            self.server.launch(preset, 1 if data.get("upload") else limit, upload, detector)
         except ValueError as error:
             self.send_json({"error": str(error)}, 400)
         except (TypeError, KeyError):

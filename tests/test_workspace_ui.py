@@ -7,16 +7,52 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import numpy as np
 from PIL import Image
 import yaml
 
 from amt.mr_generation.visdrone_test_loader import iter_test_images
+from amt.mr_generation.workspace_results import summarize_case, write_bundle, yolo_labels
 from scripts import serve_ui
 
 
 class WorkspaceUITests(unittest.TestCase):
+    def test_results_separate_baseline_misses_from_retained_losses_and_export_verified_labels(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            original, edited = root / "original.png", root / "edited.png"
+            Image.new("RGB", (200, 100), "black").save(original)
+            Image.new("RGB", (200, 100), "gray").save(edited)
+            source = [dict(instance_ref=f"frame:{i}", class_id=3, class_name="car",
+                           box_xywh_norm=[.2 + i * .15, .5, .1, .12]) for i in range(3)]
+            follow = [{**source[0], "box_xywh_norm": [.3, .4, .08, .11]}, source[1], source[2],
+                      dict(instance_ref="auto:1", class_name="car", box_xywh_norm=[.8, .4, .1, .1])]
+            detector = {"status": "potential_violation", "test_route": "recovered_mr", "detector_pair_sha256": "pair-hash",
+                        "source_matches": {"frame:0": {}, "frame:2": {}}, "follow_up_matches": {"auto:1": {}},
+                        "lost_instances": ["frame:0"], "out_of_scope_source_instances": ["frame:2"]}
+            case = {"id": "frame", "original": "/image?path=original.png", "followUp": "/image?path=edited.png"}
+            overview = summarize_case(case, detector, {"parameters": {"operation": "insert"}}, source, follow, (200, 100))
+            self.assertEqual([o["id"] for o in overview["objects"] if not o["matched"]], ["frame:1"])
+            self.assertEqual([o["id"] for o in overview["objects"] if o["eligible"]], ["frame:0"])
+            self.assertEqual([o["id"] for o in overview["objects"] if o["lost"]], ["frame:0"])
+            self.assertTrue(overview["followUpReady"])
+            unverified = summarize_case(case, detector, {}, source, None, (200, 100))
+            self.assertFalse(unverified["followUpReady"])
+            self.assertFalse(any(o["eligible"] for o in unverified["objects"]))
+            archive = io.BytesIO()
+            write_bundle(archive, [(overview, {"source": original, "followUp": edited},
+                                   {"source": yolo_labels(source), "followUp": yolo_labels(follow)})],
+                         mode="robustness", evidence=False, run_id="run")
+            with ZipFile(archive) as bundle:
+                manifest = json.loads(bundle.read("manifest.json"))["cases"][0]
+                self.assertEqual(manifest["pair_sha256"], "pair-hash")
+                self.assertEqual(list(manifest["files"]), ["followUp"])
+                labels = bundle.read(manifest["files"]["followUp"]["labels"]).decode().splitlines()
+                self.assertEqual(labels[-1], "3 0.80000000 0.40000000 0.10000000 0.10000000")
+                self.assertEqual(len(labels), 4)
+
     def test_labeled_upload_can_be_used_by_the_existing_pipeline(self):
         stream = io.BytesIO()
         Image.new("RGB", (40, 25), "#659598").save(stream, "PNG")

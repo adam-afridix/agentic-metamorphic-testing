@@ -9,7 +9,9 @@ import hashlib
 import json
 import os
 import sys
+from collections import Counter
 from contextlib import ExitStack, nullcontext
+from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from tempfile import TemporaryDirectory
@@ -22,7 +24,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 from amt.mr_generation.model_io import trace_image, trace_models, trace_progress, trace_result
 from amt.mr_generation.ollama_generation import OllamaStages
 from amt.mr_generation.attempt_memory import AttemptMemory, scene_features
-from amt.mr_generation.prompt_builder import image_context
+from amt.mr_generation.prompt_builder import GENERATOR_GOALS, image_context
 from amt.mr_generation.records import GenerationResult, SelectionDecision
 from amt.mr_generation.reference_documents import MRReferences, load_references
 from amt.mr_generation.selection import build_selection_messages, prepare_candidates, selection_record
@@ -30,6 +32,23 @@ from amt.mr_generation.visdrone_test_loader import TestImage, iter_test_images
 
 
 ARTIFACT_PATH_FIELDS = {"source_path", "follow_up_path", "image_path", "label_path", "mask_path"}
+DETECTOR_BATCH_SIZE = 3
+
+
+@dataclass(frozen=True)
+class ImageBatch:
+    images: tuple[TestImage, ...]
+    reset_outputs: bool
+    prior_image_ids: frozenset[str] = frozenset()
+    goal_offset: int = 0
+
+    @property
+    def image_ids(self) -> set[str]:
+        return {image.image_id for image in self.images}
+
+
+def unverified_status(settings: dict) -> str:
+    return "unverified" if settings.get("automatic_recovery", {}).get("enabled") else "needs_review"
 
 
 def saved_artifact_path(value: str) -> Path:
@@ -60,6 +79,8 @@ def portable_artifact_path(value: str) -> str:
 
 
 def read_completed(path: Path, statuses: set[str]) -> dict[str, dict]:
+    if "needs_review" in statuses:
+        statuses = statuses | {"unverified"}
     completed = {}
     if path.exists():
         with path.open(encoding="utf-8") as previous:
@@ -83,6 +104,22 @@ def write_record(output: TextIO, record: dict, *, trace_stage: str | None = None
         artifacts = {field: saved_artifact_path(record[field]) for field in ("image_path", "label_path", "mask_path")
                      if record.get(field) and record.get("status") in {"edited", "executed", "ready"}}
         trace_result(trace_stage, record, artifacts=artifacts)
+
+
+def retain_other_batches(path: Path, batch: ImageBatch | None, statuses: set[str]) -> dict[str, dict]:
+    if batch is None or batch.reset_outputs:
+        return {}
+    ids = batch.image_ids
+    return {key: record for key, record in read_completed(path, statuses).items() if key not in ids}
+
+
+def publish_records(path: Path, records) -> None:
+    with TemporaryDirectory(prefix=".snapshot-", dir=path.parent) as temp:
+        staged = Path(temp) / "records.tmp"
+        with staged.open("w", encoding="utf-8") as output:
+            for record in records:
+                write_record(output, record)
+        staged.replace(path)
 
 
 def pool_digest(record: dict) -> str:
@@ -159,7 +196,8 @@ def observe_memory_edit(memory: AttemptMemory, image: TestImage, mr: dict, edit:
 def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dict, *,
                          check: str, iteration: int, limit: int | None, overwrite: bool,
                          verdicts: dict[str, str], memory: AttemptMemory | None = None,
-                         only_image: TestImage | None = None, retry_uncertain: bool = False) -> int:
+                         only_image: TestImage | None = None, retry_uncertain: bool = False,
+                         batch: ImageBatch | None = None) -> int:
     from amt.mr_generation.scenario_alignment import encode_image, mask_bounds_normalized, scenario_messages
 
     configuration = settings[check]
@@ -193,10 +231,12 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
         edits["instruct_edit"] = read_completed(selection_path.with_suffix(".instruct.jsonl"), {"edited"})
     path = selection_path.with_suffix(f".{check.replace('_', '-')}.jsonl")
     previous = {} if overwrite else read_completed(path, {"pass", "fail", "needs_review"})
-    counts = dict.fromkeys(("pass", "fail", "needs_review", "error", "cached", "missing_or_stale_edit"), 0)
+    uncertain_status = unverified_status(settings) if retry_uncertain else "needs_review"
+    counts = dict.fromkeys(("pass", "fail", uncertain_status, "error", "cached", "missing_or_stale_edit"), 0)
     attempted = 0
+    images = batch.images if batch else ((only_image,) if only_image is not None else iter_test_images(dataset_root))
     with path.open("w" if overwrite else "a", encoding="utf-8") as output:
-        for image in (iter((only_image,)) if only_image is not None else iter_test_images(dataset_root)):
+        for image in images:
             if limit is not None and attempted >= limit:
                 break
             selection = selections.get(image.image_id, {})
@@ -257,12 +297,14 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                     record["detector_pair_sha256"] = pair_digest
                 digest = pool_digest(evidence)
                 if previous.get(image.image_id, {}).get("input_sha256") == digest:
-                    trace_result(check.replace("_", " ") + " result",
-                                 {**previous[image.image_id], "trace_source": "cache"})
+                    cached = {**previous[image.image_id], "trace_source": "cache"}
+                    if cached["status"] in {"needs_review", "unverified"}:
+                        cached["status"] = uncertain_status
+                    trace_result(check.replace("_", " ") + " result", cached)
                     counts["cached"] += 1
-                    verdicts[image.image_id] = previous[image.image_id]["status"]
+                    verdicts[image.image_id] = cached["status"]
                     if attempt_id is not None:
-                        memory.validation(attempt_id, check, previous[image.image_id])
+                        memory.validation(attempt_id, check, cached)
                     continue
                 record["input_sha256"] = digest
                 trace_image(image.image_id, image.image_path)
@@ -311,6 +353,8 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
                     if attempt_id is not None:
                         memory.validation(attempt_id, check, record)
                     break
+            if record["status"] == "needs_review":
+                record["status"] = uncertain_status
             counts[record["status"]] += 1
             attempted += 1
             write_record(output, record, trace_stage=check.replace("_", " ") + " result")
@@ -324,7 +368,8 @@ def validate_saved_edits(dataset_root: Path, selection_path: Path, settings: dic
 
 def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int, limit: int | None,
                          overwrite: bool, verdicts: dict[str, str], memory: AttemptMemory | None = None,
-                         retry_uncertain: bool = False) -> int:
+                         retry_uncertain: bool = False, require_edit: bool = False,
+                         batch: ImageBatch | None = None) -> int:
     from amt.mr_generation.logical_alignment import (
         JUDGE_PROMPT, SAMPLE_PROMPT, assess_logical_alignment, validate_sampling_settings,
     )
@@ -337,9 +382,16 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
     if not selection_path.is_file():
         raise FileNotFoundError(f"No saved selection file at {selection_path}")
     selections = read_completed(selection_path, {"selected", "no_selection"})
+    if batch:
+        ids = batch.image_ids
+        selections = {key: record for key, record in selections.items() if key in ids}
     path = selection_path.with_suffix(".logical-alignment.jsonl")
     previous = {} if overwrite else read_completed(path, {"pass", "fail", "needs_review"})
-    counts = dict.fromkeys(("pass", "fail", "needs_review", "error", "cached"), 0)
+    counts = dict.fromkeys(("pass", "fail", unverified_status(settings), "error", "cached"), 0)
+    edits = {kind: read_completed(selection_path.with_suffix(f".{stage}.jsonl"), {status})
+             for kind, stage, status in (("code_image", "code", "executed"),
+                                         ("flux_masked_edit", "flux", "edited"),
+                                         ("instruct_edit", "instruct", "edited"))} if require_edit else {}
     attempted = 0
     with path.open("w" if overwrite else "a", encoding="utf-8") as output:
         for image_id, selection in selections.items():
@@ -348,12 +400,21 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
             mr = selection.get("selected_mr")
             if not mr:
                 continue
+            if require_edit:
+                edit = edits.get(mr["type"], {}).get(image_id, {})
+                if (edit.get("mr_id") != mr["mr_id"] or not edit.get("image_path")
+                        or not saved_artifact_path(edit["image_path"]).is_file()):
+                    trace_result("Logical alignment result", {"image_id": image_id, "mr_id": mr["mr_id"],
+                                 "status": "skipped", "reason": "No edited pair was produced for this MR"})
+                    continue
             evidence = {"mr": mr, "settings": configuration, "prompts": [SAMPLE_PROMPT, JUDGE_PROMPT]}
             if retry_uncertain:
                 evidence["uncertainty_retry"] = True
             digest = pool_digest(evidence)
             cached = previous.get(image_id, {})
             if cached.get("input_sha256") == digest:
+                if cached["status"] in {"needs_review", "unverified"}:
+                    cached = {**cached, "status": unverified_status(settings)}
                 trace_result("Logical alignment result", {**cached, "trace_source": "cache"})
                 counts["cached"] += 1
                 verdicts[image_id] = cached["status"]
@@ -373,6 +434,8 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
                     retry_config = {**configuration, "seed": configuration["seed"] + configuration["samples"]}
                     record.update(assess_logical_alignment(validator, mr, retry_config))
                     record["initial_uncertainty"] = initial
+                if record["status"] == "needs_review":
+                    record["status"] = unverified_status(settings)
                 verdicts[image_id] = record["status"]
             except (RuntimeError, ValueError, KeyError, TypeError) as exc:
                 record.update(status="error", reason=str(exc), error_type=type(exc).__name__)
@@ -390,7 +453,8 @@ def validate_saved_logic(selection_path: Path, settings: dict, *, iteration: int
     return 1 if counts["error"] else 0
 
 
-def write_validation_summary(selection_path: Path, iteration: int, results: dict[str, dict[str, str]]) -> None:
+def write_validation_summary(selection_path: Path, iteration: int, results: dict[str, dict[str, str]], *,
+                             uncertain_status: str = "needs_review", batch: ImageBatch | None = None) -> None:
     selections = read_completed(selection_path, {"selected", "no_selection"})
     code_edits = read_completed(selection_path.with_suffix(".code.jsonl"), {"executed"})
     scenarios = read_completed(selection_path.with_suffix(".scenario-alignment.jsonl"),
@@ -399,51 +463,53 @@ def write_validation_summary(selection_path: Path, iteration: int, results: dict
                                     {"pass", "fail", "needs_review", "error"})
     path = selection_path.with_suffix(".validation-summary.jsonl")
     image_ids = set().union(*(verdicts.keys() for verdicts in results.values()))
-    counts = dict.fromkeys(("pass", "fail", "needs_review"), 0)
-    with path.open("w", encoding="utf-8") as output:
-        for image_id in sorted(image_ids):
-            mr = selections.get(image_id, {}).get("selected_mr")
-            if not mr:
-                continue
-            required = ["logical_alignment", "scenario_alignment"]
-            if mr["type"] != "code_image":
-                required.append("manipulation_verification")
-            paper_checks = {check: results[check].get(image_id, "pending") for check in required}
-            values = set(paper_checks.values())
-            annotations = {}
-            if mr["type"] == "code_image":
-                edit = code_edits.get(image_id, {})
-                review_status = edit.get("review_status") if edit.get("mr_id") == mr["mr_id"] else None
-                if review_status in ("pending", "not_required"):
-                    review_reasons = edit.get("review_reasons", [])
-                else:
-                    review_status = "unknown"
-                    review_reasons = ["No annotation review result for the selected code edit"]
-                annotations["code_annotation_review"] = {"status": review_status, "reasons": review_reasons}
-                if review_status != "not_required":
-                    values.add("needs_review")
-            if "fail" in values:
-                status = "fail"
-            elif values == {"pass"}:
-                status = "pass"
+    counts = dict.fromkeys(("pass", "fail", uncertain_status), 0)
+    snapshot = retain_other_batches(path, batch, {"pass", "fail", "needs_review"})
+    for image_id in sorted(image_ids):
+        mr = selections.get(image_id, {}).get("selected_mr")
+        if not mr:
+            continue
+        required = ["logical_alignment", "scenario_alignment"]
+        if mr["type"] != "code_image":
+            required.append("manipulation_verification")
+        paper_checks = {check: results[check].get(image_id, "pending") for check in required}
+        values = set(paper_checks.values())
+        annotations = {}
+        if mr["type"] == "code_image":
+            edit = code_edits.get(image_id, {})
+            review_status = edit.get("review_status") if edit.get("mr_id") == mr["mr_id"] else None
+            if review_status in ("pending", "unverified", "not_required"):
+                review_reasons = edit.get("review_reasons", [])
             else:
-                status = "needs_review"
-            scenario = scenarios.get(image_id, {})
-            pair_digest = scenario.get("detector_pair_sha256")
-            manipulation = manipulations.get(image_id, {})
-            manipulation_matches = (mr["type"] == "code_image" or
-                                    (manipulation.get("status") == "pass"
-                                     and manipulation.get("mr_id") == mr["mr_id"]
-                                     and manipulation.get("iteration") == iteration
-                                     and manipulation.get("detector_pair_sha256") == pair_digest))
-            if (status == "pass" and scenario.get("status") == "pass" and scenario.get("mr_id") == mr["mr_id"]
-                    and scenario.get("iteration") == iteration and pair_digest and manipulation_matches):
-                annotations["detector_pair_sha256"] = pair_digest
-            counts[status] += 1
-            write_record(output, {"image_id": image_id, "mr_id": mr["mr_id"], "iteration": iteration,
-                                  "status": status, "required_checks": paper_checks,
-                                  "clip_validation": results["clip_validation"].get(image_id, "pending"),
-                                  **annotations}, trace_stage="Combined validation verdict")
+                review_status = "unknown"
+                review_reasons = ["No annotation review result for the selected code edit"]
+            annotations["code_annotation_review"] = {"status": review_status, "reasons": review_reasons}
+            if review_status != "not_required":
+                values.add(uncertain_status)
+        if "fail" in values:
+            status = "fail"
+        elif values == {"pass"}:
+            status = "pass"
+        else:
+            status = uncertain_status
+        scenario = scenarios.get(image_id, {})
+        pair_digest = scenario.get("detector_pair_sha256")
+        manipulation = manipulations.get(image_id, {})
+        manipulation_matches = (mr["type"] == "code_image" or
+                                (manipulation.get("status") == "pass"
+                                 and manipulation.get("mr_id") == mr["mr_id"]
+                                 and manipulation.get("iteration") == iteration
+                                 and manipulation.get("detector_pair_sha256") == pair_digest))
+        if (status == "pass" and scenario.get("status") == "pass" and scenario.get("mr_id") == mr["mr_id"]
+                and scenario.get("iteration") == iteration and pair_digest and manipulation_matches):
+            annotations["detector_pair_sha256"] = pair_digest
+        counts[status] += 1
+        record = {"image_id": image_id, "mr_id": mr["mr_id"], "iteration": iteration,
+                  "status": status, "required_checks": paper_checks,
+                  "clip_validation": results["clip_validation"].get(image_id, "pending"), **annotations}
+        trace_result("Combined validation verdict", record)
+        snapshot[image_id] = record
+    publish_records(path, snapshot.values())
     print({"validation_summary": counts, "output": str(path)})
 
 
@@ -490,6 +556,7 @@ def evaluate_saved_edit(image, mr, edit, gate, review, settings, record, predict
                 record["reason"] = record["automatic_review_reason"]
     except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         record.update(status="error", reason=str(exc))
+    record_lost_classes(image, record)
     if attempt_id is not None:
         memory.detector(attempt_id, record, gate)
     return record
@@ -497,7 +564,7 @@ def evaluate_saved_edit(image, mr, edit, gate, review, settings, record, predict
 
 def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *,
                      iteration: int, limit: int | None, memory: AttemptMemory | None = None,
-                     recovery_args=None) -> int:
+                     recovery_args=None, batch: ImageBatch | None = None) -> int:
     from amt.mr_generation.detector_test import LocalDetector
 
     config = settings["detector_test"]
@@ -507,6 +574,9 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
         raise FileNotFoundError(f"Run --validate-all before detector testing: {summary_path}")
     gates = {key: gate for key, gate in read_completed(summary_path, {"pass", "fail", "needs_review"}).items()
              if gate.get("iteration") == iteration}
+    if batch:
+        ids = batch.image_ids
+        gates = {key: gate for key, gate in gates.items() if key in ids}
     eligible = {key for key, gate in gates.items() if gate["status"] == "pass"}
     if not coverage:
         for image_id, gate in gates.items():
@@ -518,6 +588,7 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
     edits = {kind: read_completed(selection_path.with_suffix(f".{stage}.jsonl"),
                                  {"executed", "edited", "needs_review", "error"})
              for kind, stage in (("code_image", "code"), ("flux_masked_edit", "flux"), ("instruct_edit", "instruct"))}
+    masks = read_completed(selection_path.with_suffix(".segmentation.jsonl"), {"ready", "needs_review", "error"})
     review_path = selection_path.with_suffix(".reviewed-follow-up.jsonl")
     reviews = read_completed(review_path, {"approved", "needs_review"})
     reviewer = automatic_reviewer(settings) if coverage else None
@@ -540,69 +611,92 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
         return {"follow_up_path": str(follow_up), "checkpoint_sha256": model_sha256,
                 "detector_settings": config, "source_predictions": original, "follow_up_predictions": edited}, names
 
-    images = iter_test_images(dataset_root) if coverage or eligible else ()
+    images = (batch.images if batch else iter_test_images(dataset_root)) if coverage or eligible else ()
     if coverage:
         images = islice(images, limit)
-    with TemporaryDirectory(dir=path.parent) as temp:
-        staged = Path(temp) / path.name
-        with staged.open("w", encoding="utf-8") as output:
-            for image in images:
-                if not coverage and limit is not None and attempted >= limit:
-                    break
-                if not coverage and image.image_id not in eligible:
-                    continue
-                gate = gates.get(image.image_id, {})
-                selection = selections.get(image.image_id, {})
-                mr = selection.get("selected_mr") or {}
-                kind = mr.get("type")
-                edit = edits.get(kind, {}).get(image.image_id, {})
-                base = {"image_id": image.image_id, "iteration": iteration, "source_path": str(image.image_path)}
-                record = {**base, "mr_id": mr.get("mr_id", gate.get("mr_id")), "mr_type": kind,
-                          "test_route": "selected_mr"}
-                if image.image_id in eligible:
-                    evaluate_saved_edit(image, mr, edit, gate, reviews.get(image.image_id, {}), settings,
-                                        record, predict_pair, reviewer, review_path, memory)
-                    attempted += "detector_pair_sha256" in record
-                elif gate:
-                    record.update(status="skipped", reason="The selected edit did not pass combined validation",
-                                  validation_status=gate["status"])
-                else:
-                    record.update(status="skipped", reason=selection.get("error") or selection.get("reason")
-                                  or "No validated edit was available")
-                if coverage and record["status"] not in {"satisfied", "potential_violation"}:
-                    primary = {key: record[key] for key in
-                               ("mr_id", "mr_type", "status", "reason", "validation_status", "detector_pair_sha256",
-                                "source_predictions", "follow_up_predictions")
-                               if key in record}
-                    if record.get("follow_up_path"):
-                        primary["follow_up_path"] = portable_artifact_path(record["follow_up_path"])
-                    trace_result("Selected MR detector result", record)
-                    attempts = []
-                    recovered = None
-                    if reviewer is not None and recovery_args is not None and record["status"] != "error":
-                        recovered, attempts = recover_selected_edit(
-                            image, dataset_root, selection_path, settings, recovery_args, base,
-                            selection, edit.get("status") == "edited" or "did not change" in edit.get("reason", ""),
-                            predict_pair, reviewer,
-                        )
-                    record = {**base, "primary_test": primary, "recovery_attempts": attempts}
-                    if recovered:
-                        record.update(recovered)
-                    else:
-                        record["test_route"] = "horizontal_flip_fallback"
-                        fallback_count += 1
-                        try:
-                            record.update(test_flip_fallback(image, iteration, selection_path, settings, predict_pair))
-                        except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError, OverflowError) as exc:
-                            record.update(status="error", reason=str(exc))
-                counts[record["status"]] += 1
-                write_record(output, record, trace_stage="YOLO comparison result")
-                if record["status"] == "error" and detector is None:
-                    break
-        staged.replace(path)
+    snapshot = retain_other_batches(path, batch, set(counts))
+    publish_records(path, snapshot.values())
+    for image in images:
+        if not coverage and limit is not None and attempted >= limit:
+            break
+        if not coverage and image.image_id not in eligible:
+            continue
+        gate = gates.get(image.image_id, {})
+        selection = selections.get(image.image_id, {})
+        mr = selection.get("selected_mr") or {}
+        kind = mr.get("type")
+        edit = edits.get(kind, {}).get(image.image_id, {})
+        base = {"image_id": image.image_id, "iteration": iteration, "source_path": str(image.image_path)}
+        record = {**base, "mr_id": mr.get("mr_id", gate.get("mr_id")), "mr_type": kind,
+                  "test_route": "selected_mr"}
+        if image.image_id in eligible:
+            evaluate_saved_edit(image, mr, edit, gate, reviews.get(image.image_id, {}), settings,
+                                record, predict_pair, reviewer, review_path, memory)
+            attempted += "detector_pair_sha256" in record
+        elif gate:
+            record.update(status="skipped", reason="The selected edit did not pass combined validation",
+                          validation_status=gate["status"])
+        else:
+            mask = masks.get(image.image_id, {}) if kind == "flux_masked_edit" else {}
+            record.update(status="skipped", reason=edit.get("reason") or edit.get("error")
+                          or mask.get("reason") or mask.get("error") or selection.get("error")
+                          or "No validated edit was available")
+        if coverage and record["status"] not in {"satisfied", "potential_violation"}:
+            primary = {key: record[key] for key in
+                       ("mr_id", "mr_type", "status", "reason", "validation_status", "detector_pair_sha256",
+                        "source_predictions", "follow_up_predictions")
+                       if key in record}
+            if record.get("follow_up_path"):
+                primary["follow_up_path"] = portable_artifact_path(record["follow_up_path"])
+            trace_result("Selected MR detector result", record)
+            attempts = []
+            recovered = None
+            if reviewer is not None and recovery_args is not None and record["status"] != "error":
+                recovered, attempts = recover_selected_edit(
+                    image, dataset_root, selection_path, settings, recovery_args, base,
+                    selection, edit_can_be_retried(edit),
+                    predict_pair, reviewer, memory=memory,
+                    prior_images=batch.prior_image_ids if batch else None,
+                )
+            record = {**base, "primary_test": primary, "recovery_attempts": attempts}
+            if recovered:
+                record.update(recovered)
+            else:
+                record["test_route"] = "horizontal_flip_fallback"
+                fallback_count += 1
+                try:
+                    record.update(test_flip_fallback(image, iteration, selection_path, settings, predict_pair))
+                except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError, OverflowError) as exc:
+                    record.update(status="error", reason=str(exc))
+        counts[record["status"]] += 1
+        if record["test_route"] != "selected_mr":
+            record_lost_classes(image, record)
+            remember_test_route(memory, image, record)
+        snapshot[image.image_id] = record
+        publish_records(path, snapshot.values())
+        trace_result("YOLO comparison result", record)
+        if batch is None and record["status"] == "error" and detector is None:
+            break
     print({"detector_tests": counts, "quality_pass_cases": len(eligible), "flip_fallbacks": fallback_count,
            "output": str(path)})
     return int(bool(counts["error"] or (coverage and (counts["inconclusive"] or counts["stale_validation"]))))
+
+
+def record_lost_classes(image: TestImage, record: dict) -> None:
+    lost = set(record.get("lost_instances", ()))
+    if lost:
+        record["lost_classes"] = dict(Counter(item["class_name"] for item in image.instances
+                                               if item["instance_ref"] in lost))
+
+
+def remember_test_route(memory: AttemptMemory | None, image: TestImage, record: dict) -> None:
+    if memory is None or record["status"] not in {"satisfied", "potential_violation"}:
+        return
+    mr = record["evaluated_mr"]
+    edit = {"status": "executed", "review_status": "not_required"} if mr["type"] == "code_image" else {"status": "edited"}
+    attempt = memory.observe_edit(image, record["iteration"], mr, edit, portable_artifact_path(record["source_path"]),
+                                  portable_artifact_path(record["follow_up_path"]), record["detector_pair_sha256"])
+    memory.detector(attempt, record, record.get("recovery_validation", {}))
 
 
 def test_flip_fallback(image: TestImage, iteration: int, selection_path: Path, settings: dict,
@@ -633,8 +727,12 @@ def test_flip_fallback(image: TestImage, iteration: int, selection_path: Path, s
             "detector_pair_sha256": pair_digest, **evidence, **result}
 
 
+def edit_can_be_retried(edit: dict) -> bool:
+    return edit.get("status") in {"edited", "executed"} or "did not change" in (edit.get("reason") or "")
+
+
 def recover_selected_edit(image, dataset_root, selection_path, settings, args, base, original, retry_edit,
-                          predict_pair, reviewer):
+                          predict_pair, reviewer, *, memory=None, prior_images=None):
     """Test alternative validated pairs in isolated artifacts before using the flip."""
     options = reviewer.options
     candidate_path = selection_path.with_name(selection_path.name.rsplit(".selection-I", 1)[0] + ".jsonl")
@@ -644,6 +742,12 @@ def recover_selected_edit(image, dataset_root, selection_path, settings, args, b
     attempts = []
     iteration = base["iteration"]
     stage_paths = {"code_image": "code", "flux_masked_edit": "flux", "instruct_edit": "instruct"}
+    seeded_settings = {"flux_masked_edit": "flux", "instruct_edit": "instruct"}
+
+    def seed_section(mr):
+        if mr.get("type") == "code_image" and mr.get("parameters", {}).get("operation") == "gaussian_noise":
+            return "code_image"
+        return seeded_settings.get(mr.get("type"))
 
     def run_attempt(selection, number):
         mr = selection["selected_mr"]
@@ -657,11 +761,15 @@ def recover_selected_edit(image, dataset_root, selection_path, settings, args, b
         trace_image(image.image_id, image.image_path)
         with staged_selection.open("w", encoding="utf-8") as output:
             write_record(output, {**selection, "candidate_pool_sha256": pool_digest(generation),
+                                  "edit_attempt": number, "edit_attempt_limit": options["max_edit_attempts"],
                                   "source_path": str(image.image_path)}, trace_stage="MR recovery attempt")
         retry_settings = {**settings, "memory": {"enabled": False}}
-        if number > 1 and kind in {"flux_masked_edit", "instruct_edit"}:
-            name = stage_paths[kind]
-            retry_settings[name] = {**settings[name], "seed": settings[name]["seed"] + number - 1}
+        name = seed_section(mr)
+        seed = None
+        if name is not None:
+            seed = settings[name]["seed"] + number - 1
+        if number > 1 and name is not None:
+            retry_settings[name] = {**settings[name], "seed": seed}
             if kind == "flux_masked_edit":
                 previous = selection_path if selection.get("candidate_index") == original.get("candidate_index") else (
                     folder.with_name(f"{pool_digest(mr)[:12]}-1") / selection_path.name
@@ -705,9 +813,19 @@ def recover_selected_edit(image, dataset_root, selection_path, settings, args, b
                           or f"Combined validation: {gate['status'] if gate else 'missing'}")
         trace_image(image.image_id, image.image_path)
         attempts.append({"candidate_id": selection.get("candidate_index"), "edit_attempt": number,
-                         "mr_type": kind, "status": record["status"], "reason": record.get("reason")})
+                         "mr_type": kind, "status": record["status"], "reason": record.get("reason"),
+                         **({"seed": seed} if seed is not None else {})})
         trace_result("MR recovery result", {**base, **attempts[-1]})
-        return record, edit.get("status") == "edited" or "did not change" in edit.get("reason", "")
+        return record, edit_can_be_retried(edit)
+
+    def retry_same_candidate(selection):
+        if seed_section(selection["selected_mr"]) is None:
+            return None
+        for number in range(2, options["max_edit_attempts"] + 1):
+            record, _ = run_attempt(selection, number)
+            if record["status"] in {"satisfied", "potential_violation"}:
+                return record
+        return None
 
     try:
         result = GenerationResult.model_validate({key: value for key, value in generation.items() if key != "status"})
@@ -719,26 +837,31 @@ def recover_selected_edit(image, dataset_root, selection_path, settings, args, b
         available = {"code_image": args.execute_code, "flux_masked_edit": args.flux, "instruct_edit": args.instruct}
         remaining = {key: candidate for key, candidate in pool.items()
                      if candidate.mr_id != selected_id and available.get(candidate.type)}
-        if retry_edit and (original.get("selected_mr") or {}).get("type") in {"flux_masked_edit", "instruct_edit"}:
-            if options["max_edit_attempts"] > 1:
-                record, _ = run_attempt(original, 2)
-                if record["status"] in {"satisfied", "potential_violation"}:
-                    return record, attempts
+        if retry_edit and original.get("selected_mr"):
+            record = retry_same_candidate(original)
+            if record is not None:
+                return record, attempts
         for _ in range(options["max_candidates"] - bool(selected_id)):
             if not remaining:
                 break
-            decision = selector.select_candidate(build_selection_messages(image, result.scene_description, remaining),
-                                                 list(remaining))
+            try:
+                evidence = memory.candidate_evidence(image, remaining, prior_images=prior_images) if memory else None
+                messages = build_selection_messages(image, result.scene_description, remaining, candidate_evidence=evidence)
+                trace_image(image.image_id, image.image_path)
+                decision = selector.select_candidate(messages, list(remaining), stage="MR selection · recovery")
+            except (RuntimeError, ValueError) as exc:
+                decision = SelectionDecision(selected_candidate_id=None, reason=f"Selector unavailable: {exc}"[:500])
             if decision.selected_candidate_id is None:
-                break
+                decision = SelectionDecision(selected_candidate_id=next(iter(remaining)),
+                                             reason=f"Trying the next eligible candidate. {decision.reason}"[:500])
             selection = selection_record(image, result, iteration, selector.model, remaining, rejected, decision)
             remaining.pop(decision.selected_candidate_id)
             record, can_retry = run_attempt(selection, 1)
             if record["status"] in {"satisfied", "potential_violation"}:
                 return record, attempts
-            if can_retry and options["max_edit_attempts"] > 1:
-                record, _ = run_attempt(selection, 2)
-                if record["status"] in {"satisfied", "potential_violation"}:
+            if can_retry:
+                record = retry_same_candidate(selection)
+                if record is not None:
                     return record, attempts
     except (ImportError, OSError, RuntimeError, SQLiteError, ValueError, KeyError, TypeError) as exc:
         attempts.append({"status": "error", "reason": str(exc)})
@@ -773,7 +896,7 @@ def current_detector_pair(image: TestImage, mr: dict, edit: dict, gate: dict, se
 
 
 def propose_saved_flux_boxes(dataset_root: Path, selection_path: Path, settings: dict, *,
-                             iteration: int, limit: int | None) -> int:
+                             iteration: int, limit: int | None, batch: ImageBatch | None = None) -> int:
     from amt.mr_generation.grounding_dino import GroundingDino, propose_flux_boxes
 
     summary_path = selection_path.with_suffix(".validation-summary.jsonl")
@@ -785,6 +908,8 @@ def propose_saved_flux_boxes(dataset_root: Path, selection_path: Path, settings:
     eligible = {key for key, gate in gates.items()
                 if gate["status"] == "pass" and gate.get("iteration") == iteration
                 and (selections.get(key, {}).get("selected_mr") or {}).get("type") == "flux_masked_edit"}
+    if batch:
+        eligible &= batch.image_ids
     config = settings["grounding_dino"]
     for field in ("box_threshold", "text_threshold", "min_mask_coverage"):
         if not 0 < config[field] <= 1:
@@ -798,10 +923,13 @@ def propose_saved_flux_boxes(dataset_root: Path, selection_path: Path, settings:
     checkpoint_sha256 = None
     counts = dict.fromkeys(("approved", "stale_validation", "error"), 0)
     attempted = 0
-    with TemporaryDirectory(dir=path.parent) as temp:
-        staged = Path(temp) / path.name
+    with TemporaryDirectory(prefix=".snapshot-", dir=path.parent) as temp:
+        staged = Path(temp) / "records.tmp"
         with staged.open("w", encoding="utf-8") as output:
-            for image in iter_test_images(dataset_root) if eligible else ():
+            for record in retain_other_batches(path, batch, set(counts)).values():
+                write_record(output, record)
+            images = (batch.images if batch else iter_test_images(dataset_root)) if eligible else ()
+            for image in images:
                 if limit is not None and attempted >= limit:
                     break
                 if image.image_id not in eligible:
@@ -846,8 +974,10 @@ def propose_saved_flux_boxes(dataset_root: Path, selection_path: Path, settings:
 
 
 def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selection_path: Path, settings: dict,
-                          memory: AttemptMemory | None = None, only_image: TestImage | None = None) -> int:
+                          memory: AttemptMemory | None = None, only_image: TestImage | None = None,
+                          batch: ImageBatch | None = None) -> int:
     outcome = 0
+    automated = unverified_status(settings) == "unverified"
     coverage = args.test_detector and settings.get("detector_test", {}).get("horizontal_flip_fallback", False)
     checks = ((args.validate_logical, "logical_alignment"), (args.validate_scenario, "scenario_alignment"),
               (args.validate_clip, "clip_validation"),
@@ -858,10 +988,13 @@ def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selectio
             try:
                 options = {"iteration": args.iteration, "limit": args.limit, "overwrite": args.overwrite,
                            "verdicts": results[check], "memory": memory}
-                if args.validate_all and settings.get("automatic_recovery", {}).get("enabled"):
+                if batch:
+                    options["batch"] = batch
+                if args.validate_all and automated:
                     options["retry_uncertain"] = True
                 if check == "logical_alignment":
-                    result = validate_saved_logic(selection_path, settings, **options)
+                    result = validate_saved_logic(selection_path, settings, require_edit=args.validate_all and automated,
+                                                  **options)
                 else:
                     if only_image is not None:
                         options["only_image"] = only_image
@@ -872,7 +1005,8 @@ def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selectio
                 outcome = 1
     if args.validate_all and selection_path.is_file():
         try:
-            write_validation_summary(selection_path, args.iteration, results)
+            write_validation_summary(selection_path, args.iteration, results,
+                                     uncertain_status=unverified_status(settings), batch=batch)
         except OSError as exc:
             print(exc, file=sys.stderr)
             return 1
@@ -883,7 +1017,7 @@ def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selectio
         if requested:
             try:
                 result = stage(dataset_root, selection_path, settings, iteration=args.iteration, limit=args.limit,
-                               **options)
+                               batch=batch, **options)
             except (OSError, SQLiteError, ValueError, KeyError, TypeError) as exc:
                 print(exc, file=sys.stderr)
                 result = 1
@@ -895,7 +1029,8 @@ def run_saved_validations(args: argparse.Namespace, dataset_root: Path, selectio
 
 def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
                   generators: list[OllamaStages], *, include_image: bool, ensemble: bool,
-                  history: list[dict] | None = None, detector_coverage: bool = False) -> GenerationResult:
+                  history: list[dict] | None = None, detector_coverage: bool = False,
+                  coverage_summary: dict | None = None, goal_offset: int = 0) -> GenerationResult:
     context = image_context(image)
     scene = None
     encoded_image = None
@@ -908,11 +1043,14 @@ def generate_pool(image: TestImage, refs: MRReferences, analysis: OllamaStages,
     candidates = []
     candidate_models = {} if ensemble else None
     generation_errors = {}
-    for generator in generators:
+    goals = tuple(GENERATOR_GOALS) if ensemble and coverage_summary is not None else ()
+    for index, generator in enumerate(generators):
+        goal = goals[(goal_offset + index) % len(goals)] if goals else None
         try:
             proposals = generator.generate_candidates(
                 image, context, refs, selected_entries, single_candidate=ensemble, release_model=ensemble,
-                history=history, prefer_automatic_oracle=detector_coverage,
+                history=history, coverage_summary=coverage_summary, goal=goal,
+                prefer_automatic_oracle=detector_coverage,
             )
         except (RuntimeError, ValueError) as exc:
             if not detector_coverage and not analysis.show_model_output:
@@ -976,12 +1114,12 @@ def main() -> int:
     if recovery.get("enabled"):
         scales = recovery.get("mask_crop_scales")
         if (type(recovery.get("max_candidates")) is not int or not 1 <= recovery["max_candidates"] <= 3
-                or type(recovery.get("max_edit_attempts")) is not int or not 1 <= recovery["max_edit_attempts"] <= 2
+                or type(recovery.get("max_edit_attempts")) is not int or not 1 <= recovery["max_edit_attempts"] <= 3
                 or not isinstance(scales, list) or len(scales) > 2
                 or any(type(scale) not in {int, float} or not 0 < scale <= 10 for scale in scales)
                 or any(type(recovery.get(key)) not in {int, float} or not 0 < recovery[key] <= 1
                        for key in ("relaxed_mask_iou", "label_min_confidence"))):
-            parser.error("Configure automatic recovery with up to 3 candidates, 2 edits, 2 crop scales, "
+            parser.error("Configure automatic recovery with up to 3 candidates, 3 edits, 2 crop scales, "
                          "and mask IoU and confidence thresholds between 0 and 1")
     settings["ollama_host"] = os.environ.get("REPOFYP_OLLAMA_HOST", settings["ollama_host"])
     settings["show_model_output"] = args.show_model_output
@@ -1011,14 +1149,36 @@ def main() -> int:
     selection_path = (output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl")
                       if args.select or postprocess else None)
     with trace_models(output_path) if args.show_model_output else nullcontext():
+        if args.limit != 0 and args.select and args.validate_all and args.test_detector and (
+                args.execute_code or args.segment or args.instruct):
+            return run_detector_batches(args, settings, dataset_root, output_path, selection_path,
+                                        ensemble=ensemble, parser=parser)
         return run_pipeline(args, settings, dataset_root, output_path, selection_path,
                             ensemble=ensemble, postprocess=postprocess, parser=parser)
 
 
+def run_detector_batches(args, settings, dataset_root, output_path, selection_path, *, ensemble, parser):
+    """Finish and publish each cohort before exposing its evidence to the next one."""
+    images = islice(iter_test_images(dataset_root), args.limit)
+    prior_image_ids = set()
+    outcome = 0
+    for number, group in enumerate(iter(lambda: tuple(islice(images, DETECTOR_BATCH_SIZE)), ()), start=1):
+        print(f"Detector batch {number}: {', '.join(image.image_id for image in group)}", flush=True)
+        reset = args.overwrite and number == 1
+        batch_args = argparse.Namespace(**{**vars(args), "limit": len(group), "overwrite": reset})
+        batch = ImageBatch(group, reset, prior_image_ids=frozenset(prior_image_ids), goal_offset=number - 1)
+        outcome |= run_pipeline(batch_args, settings, dataset_root, output_path, selection_path,
+                                ensemble=ensemble, postprocess=True, parser=parser, batch=batch)
+        prior_image_ids.update(batch.image_ids)
+    return outcome
+
+
 def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, output_path: Path,
                  selection_path: Path | None, *, ensemble: bool, postprocess: bool,
-                 parser: argparse.ArgumentParser, only_image: TestImage | None = None) -> int:
+                 parser: argparse.ArgumentParser, only_image: TestImage | None = None,
+                 batch: ImageBatch | None = None) -> int:
     memory = None
+    prior_images = batch.prior_image_ids if batch else None
     memory_config = settings.get("memory", {})
     if memory_config.get("enabled", False):
         history_limit = memory_config.get("history_limit", 4)
@@ -1056,8 +1216,12 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
 
         segmentation_path = selection_path.with_suffix(".segmentation.jsonl")
         mask_directory = selection_path.with_suffix(".masks").resolve()
+        mask_reviewer = automatic_reviewer(settings)
         segmentation_settings = settings["segmentation"]
-        segmenter = OneFormerMasks(segmentation_settings, PROJECT_ROOT, automatic_reviewer(settings))
+        if mask_reviewer is not None:
+            segmentation_settings = {**segmentation_settings, "automatic_mask_policy": 2,
+                                     "recovery_settings": mask_reviewer.options}
+        segmenter = OneFormerMasks(segmentation_settings, PROJECT_ROOT, mask_reviewer)
         if not args.overwrite:
             completed_masks = read_completed(segmentation_path, {"ready"})
     flux_editor = None
@@ -1138,10 +1302,11 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
     instruct_file = instruct_path.open(file_mode, encoding="utf-8") if instruct_path else nullcontext()
     attempted = accepted = errors = skipped = 0
     selected = no_selection = 0
-    code_executed = code_needs_review = 0
-    masks_ready = masks_need_review = 0
-    flux_edited = flux_needs_review = 0
-    instruct_edited = instruct_needs_review = 0
+    uncertain_status = unverified_status(settings)
+    code_executed = code_unverified = 0
+    masks_ready = masks_unverified = 0
+    flux_edited = flux_unverified = 0
+    instruct_edited = instruct_unverified = 0
     with (ExitStack() as cleanup, selection_file as selection_output, code_file as code_output,
           segmentation_file as segmentation_output, flux_file as flux_output, instruct_file as instruct_output,
           output_path.open(file_mode, encoding="utf-8") as output):
@@ -1149,10 +1314,10 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
             cleanup.callback(flux_editor.release)
         if instruct_editor is not None:
             cleanup.callback(instruct_editor.release)
-        images = iter((only_image,)) if only_image is not None else iter_test_images(dataset_root)
+        images = batch.images if batch else ((only_image,) if only_image is not None else iter_test_images(dataset_root))
         if coverage:
             images = islice(images, args.limit)
-        for image in images:
+        for image_index, image in enumerate(images):
             cached = existing.get(image.image_id)
             previous_selection = completed_selection.get(image.image_id)
             selection_is_current = (cached is not None and previous_selection is not None
@@ -1222,9 +1387,12 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                 trace_result("Candidate generation result", {**generation_record, "trace_source": "cache"})
             if generation_record is None:
                 try:
+                    history = memory.history(image, prior_images=prior_images) if memory else None
+                    summary = memory.coverage_summary(image, prior_images=prior_images) if memory and ensemble else None
                     result = generate_pool(image, refs, analysis, generators, include_image=include_image,
-                                           ensemble=ensemble, history=memory.history(image) if memory else None,
-                                           detector_coverage=coverage)
+                                           ensemble=ensemble, history=history,
+                                           detector_coverage=coverage, coverage_summary=summary,
+                                           goal_offset=image_index + (batch.goal_offset if batch else 0))
                 except (RuntimeError, SQLiteError, ValueError, OSError, KeyError, TypeError) as exc:
                     write_record(output, {"status": "error", "image_id": image.image_id,
                                           "error_type": type(exc).__name__, "error": str(exc)}, trace_stage="Candidate generation result")
@@ -1249,8 +1417,8 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                         raise ValueError(f"Selection needs {requirement} proposals with distinct candidate IDs")
                     pool, ineligible = prepare_candidates(image, result.candidates, args.iteration)
                     if pool:
-                        history = memory.history(image, pool.values()) if memory else None
-                        messages = build_selection_messages(image, result.scene_description, pool, history=history)
+                        evidence = memory.candidate_evidence(image, pool, prior_images=prior_images) if memory else None
+                        messages = build_selection_messages(image, result.scene_description, pool, candidate_evidence=evidence)
                         decision = selector.select_candidate(messages, list(pool))
                     else:
                         decision = SelectionDecision(selected_candidate_id=None, reason="No candidate passed eligibility checks.")
@@ -1286,7 +1454,10 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                                                         code_directory / expected_id / f"{code_digest[:16]}.png")
                     code_record.update(execute_code_image(image, mr, code_settings, code_digest, code_output_path))
                     code_executed += 1
-                    code_needs_review += code_record["review_status"] == "pending"
+                    if code_record["review_status"] == "pending":
+                        code_unverified += 1
+                        if args.validate_all and uncertain_status == "unverified":
+                            code_record["review_status"] = uncertain_status
                 except (RuntimeError, OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
                     code_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
                     errors += 1
@@ -1310,10 +1481,12 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                     edit_path = memory_edit_path(memory, image, mr, instruct_record,
                                                  instruct_directory / expected_id / f"{instruct_digest[:16]}.png")
                     instruct_record.update(instruct_editor.edit(image, mr, edit_path))
+                    if args.validate_all and uncertain_status == "unverified":
+                        instruct_record["review_status"] = "automatic_verification"
                     instruct_edited += 1
                 except InstructNeedsReview as exc:
-                    instruct_record.update(status="needs_review", reason=str(exc))
-                    instruct_needs_review += 1
+                    instruct_record.update(status=uncertain_status, reason=str(exc))
+                    instruct_unverified += 1
                 except (ImportError, RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
                     instruct_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
                     errors += 1
@@ -1336,8 +1509,8 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                     segmentation_record.update(segmenter.prepare(image, mr, mask_directory))
                     masks_ready += 1
                 except MaskNeedsReview as exc:
-                    segmentation_record.update(status="needs_review", reason=str(exc))
-                    masks_need_review += 1
+                    segmentation_record.update(status=uncertain_status, reason=str(exc))
+                    masks_unverified += 1
                 except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
                     segmentation_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
                     errors += 1
@@ -1366,10 +1539,12 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                 edit_path = memory_edit_path(memory, image, mr, edit_record,
                                              flux_directory / mr["mr_id"] / f"{flux_digest[:16]}.png")
                 edit_record.update(flux_editor.edit(image, mask_path, parameters.get("prompt"), edit_path))
+                if args.validate_all and uncertain_status == "unverified":
+                    edit_record["review_status"] = "automatic_verification"
                 flux_edited += 1
             except EditNeedsReview as exc:
-                edit_record.update(status="needs_review", reason=str(exc))
-                flux_needs_review += 1
+                edit_record.update(status=uncertain_status, reason=str(exc))
+                flux_unverified += 1
             except (ImportError, RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
                 edit_record.update(status="error", error_type=type(exc).__name__, error=str(exc))
                 errors += 1
@@ -1383,14 +1558,14 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
     if selection_path is not None:
         summary.update(selected=selected, no_selection=no_selection, selection_output=str(selection_path))
     if code_path is not None:
-        summary.update(code_executed=code_executed, code_needs_review=code_needs_review, code_output=str(code_path))
+        summary.update(code_executed=code_executed, code_unverified=code_unverified, code_output=str(code_path))
     if segmentation_path is not None:
-        summary.update(masks_ready=masks_ready, masks_need_review=masks_need_review,
+        summary.update(masks_ready=masks_ready, masks_unverified=masks_unverified,
                        segmentation_output=str(segmentation_path))
     if flux_path is not None:
-        summary.update(flux_edited=flux_edited, flux_needs_review=flux_needs_review, flux_output=str(flux_path))
+        summary.update(flux_edited=flux_edited, flux_unverified=flux_unverified, flux_output=str(flux_path))
     if instruct_path is not None:
-        summary.update(instruct_edited=instruct_edited, instruct_needs_review=instruct_needs_review,
+        summary.update(instruct_edited=instruct_edited, instruct_unverified=instruct_unverified,
                        instruct_output=str(instruct_path))
     print(summary)
     validation_status = 0
@@ -1399,7 +1574,8 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
             if editor is not None:
                 editor.release()
         segmenter = None
-        validation_status = run_saved_validations(args, dataset_root, selection_path, settings, memory, only_image)
+        validation_status = run_saved_validations(args, dataset_root, selection_path, settings, memory, only_image,
+                                                  batch=batch)
     return 1 if validation_status or (errors and not coverage) else 0
 
 

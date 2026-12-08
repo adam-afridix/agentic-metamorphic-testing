@@ -1,81 +1,57 @@
 const form = document.getElementById("upload-form");
-const imageInput = document.getElementById("image-file");
-const labelInput = document.getElementById("label-file");
-const dropArea = document.getElementById("drop-area");
-const preview = document.getElementById("upload-preview");
+const datasetInput = document.getElementById("dataset-file");
+const modelInput = document.getElementById("model-file");
 const submit = document.getElementById("upload-submit");
 const status = document.getElementById("upload-status");
-let previewUrl;
 let busy = false;
 
 function updateFiles() {
-  const image = imageInput.files[0];
-  const label = labelInput.files[0];
-  document.getElementById("image-name").textContent = image?.name || "Choose an image";
-  document.getElementById("label-name").textContent = label?.name || "Add YOLO labels";
-  submit.disabled = busy || !image || !label;
-  if (previewUrl) URL.revokeObjectURL(previewUrl);
-  previewUrl = image ? URL.createObjectURL(image) : null;
-  preview.hidden = !previewUrl;
-  if (previewUrl) preview.src = previewUrl;
-  else preview.removeAttribute("src");
+  const dataset = datasetInput.files[0];
+  const model = modelInput.files[0];
+  document.getElementById("dataset-name").textContent = dataset?.name || "ZIP your test split · images/, labels/, data.yaml";
+  document.getElementById("model-name").textContent = model?.name || "Ultralytics YOLO checkpoint · .pt";
+  submit.disabled = busy || !dataset || !model;
   status.textContent = "";
 }
 
-function encodeImage(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(",", 2)[1]);
-    reader.onerror = () => reject(new Error("The image file could not be read."));
-    reader.readAsDataURL(file);
-  });
-}
+datasetInput.addEventListener("change", updateFiles);
+modelInput.addEventListener("change", updateFiles);
 
-imageInput.addEventListener("change", updateFiles);
-labelInput.addEventListener("change", updateFiles);
-for (const event of ["dragover", "dragleave"]) {
-  dropArea.addEventListener(event, (interaction) => {
-    interaction.preventDefault();
-    dropArea.classList.toggle("drag-active", event === "dragover");
+function upload(path, file, label) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", path);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-Upload-Filename", encodeURIComponent(file.name));
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) status.textContent = `Uploading ${label} · ${Math.round(event.loaded / event.total * 100)}%`;
+    };
+    xhr.onload = () => {
+      let result = {};
+      try { result = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(result);
+      else reject(new Error(result.error || `${label} upload failed (${xhr.status}).`));
+    };
+    xhr.onerror = () => reject(new Error(`Could not upload ${label}. Check the connection and try again.`));
+    xhr.send(file);
   });
 }
-dropArea.addEventListener("drop", (event) => {
-  event.preventDefault();
-  dropArea.classList.remove("drag-active");
-  const [file] = event.dataTransfer.files;
-  if (!file || busy) return;
-  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-    status.textContent = "Choose a JPG, PNG, or WebP image.";
-    return;
-  }
-  const transfer = new DataTransfer();
-  transfer.items.add(file);
-  imageInput.files = transfer.files;
-  updateFiles();
-});
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const image = imageInput.files[0];
-  const label = labelInput.files[0];
-  if (busy || !image || !label) return;
-  if (image.size > 10 * 1024 * 1024 || label.size > 256 * 1024) {
-    status.textContent = "Use an image up to 10 MB and a label file up to 256 KB.";
-    return;
-  }
+  const dataset = datasetInput.files[0];
+  const model = modelInput.files[0];
+  if (busy || !dataset || !model) return;
+  if (!dataset.name.toLowerCase().endsWith(".zip")) { status.textContent = "Choose the dataset as a .zip file."; return; }
+  if (!model.name.toLowerCase().endsWith(".pt")) { status.textContent = "Choose an Ultralytics .pt checkpoint."; return; }
   busy = submit.disabled = true;
-  status.textContent = "Preparing the upload…";
   try {
-    const [encoded, labels] = await Promise.all([encodeImage(image), label.text()]);
-    const response = await fetch("/api/upload", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: encoded, labels }),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || (response.status === 403
-      ? "Uploads use the GPU PC’s local workspace." : "The upload failed. Try again."));
-    location.assign("/new-run?" + new URLSearchParams({ upload: result.upload }));
+    status.textContent = "Uploading dataset…";
+    const datasetResult = await upload("/api/upload-dataset", dataset, "dataset");
+    status.textContent = "Dataset checked. Uploading detector…";
+    const modelResult = await upload("/api/upload-model", model, "detector");
+    status.textContent = "Both files are ready. Opening run setup…";
+    location.assign("/new-run?" + new URLSearchParams({dataset: datasetResult.dataset, model: modelResult.model}));
   } catch (error) {
     busy = submit.disabled = false;
     status.textContent = error.message;
@@ -85,6 +61,6 @@ form.addEventListener("submit", async (event) => {
 fetch("/api/runs").then((response) => response.json()).then((workspace) => {
   if (workspace.canLaunch === false) {
     form.hidden = true;
-    status.textContent = "This browser has read-only access. Use the local workspace to upload.";
+    status.textContent = "This browser has read-only access. Upload from the GPU PC’s local workspace.";
   }
 }).catch(() => {});

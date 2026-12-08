@@ -15,6 +15,7 @@ from PIL import Image
 
 import main
 from amt.mr_generation.detector_test import compare_horizontal_flip, compare_pair
+from amt.mr_generation.records import GenerationResult, SelectionDecision
 from amt.mr_generation.visdrone_test_loader import TestImage
 
 
@@ -69,6 +70,74 @@ class DetectorTests(TestCase):
             self.assertEqual(record["status"], "satisfied")
             self.assertEqual(record["test_route"], "horizontal_flip_fallback")
             self.assertEqual(record["primary_test"]["status"], "skipped")
+
+    def test_full_run_publishes_each_verdict_and_feeds_the_next_batch(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            images = []
+            for number in range(1, 5):
+                name = f"frame-{number}"
+                source = root / f"{name}.png"
+                pixels = Image.new("RGB", (100, 100))
+                pixels.putpixel((5, 15), (255, 0, 0))
+                pixels.save(source)
+                images.append(TestImage(name, source, 100, 100,
+                                        [{**CAR, "class_id": 3, "instance_ref": f"{name}:0"}]))
+            settings = yaml.safe_load((main.PROJECT_ROOT / "config.yaml").read_text())
+            checkpoint = root / "detector.pt"
+            checkpoint.write_bytes(b"test checkpoint")
+            settings["mr_generation"]["detector_test"]["checkpoint"] = str(checkpoint)
+            settings["mr_generation"]["automatic_recovery"]["enabled"] = False
+            config = root / "config.yaml"
+            config.write_text(yaml.safe_dump(settings))
+            report = root / "candidates.selection-I1.detector-tests.jsonl"
+            predictions_seen = []
+            generation_contexts = []
+            selection_contexts = []
+
+            def published_ids():
+                return [json.loads(line)["image_id"] for line in report.read_text().splitlines()] if report.exists() else []
+
+            def generate(image, *_args, history, coverage_summary, goal_offset, **_kwargs):
+                generation_contexts.append((image.image_id, history, published_ids(), coverage_summary, goal_offset))
+                return GenerationResult.model_validate({"image_id": image.image_id, "retrieved_mr_ids": [],
+                    "candidates": [{"mr_id": "1", "type": "code_image",
+                                    "gherkin": "Given a labeled image, flip it and retain detections.",
+                                    "parameters": {"operation": "horizontal_flip"},
+                                    "expected": {"class_change": "preserve", "annotation_rule": "Mirror boxes"}}]})
+
+            def select(messages, _candidate_ids):
+                candidates = json.loads(messages[-1]["content"])["candidates"]
+                selection_contexts.append(candidates[0])
+                return SelectionDecision(selected_candidate_id=None, reason="Exercise the fallback route")
+
+            def predict(source, _follow_up):
+                self.assertEqual(published_ids(), predictions_seen)
+                predictions_seen.append(source.stem)
+                return [SOURCE_CAR], ([FLIPPED_CAR] if source.stem != "frame-2" else []), {"car"}
+
+            argv = ["main.py", "--select", "--execute-code", "--validate-all", "--test-detector", "--iteration", "1",
+                    "--limit", "4", "--config", str(config), "--output", str(root / "candidates.jsonl")]
+            with (patch.object(sys, "argv", argv), patch.object(main, "iter_test_images", side_effect=lambda _: iter(images)),
+                  patch.object(main, "generate_pool", side_effect=generate), patch.object(main, "OllamaStages") as ollama,
+                  patch("amt.mr_generation.detector_test.LocalDetector") as detector, patch("builtins.print")):
+                ollama.return_value.model = "test-model"
+                ollama.return_value.select_candidate.side_effect = select
+                detector.return_value.predict.side_effect = predict
+                self.assertEqual(main.main(), 0)
+
+            self.assertEqual([entry[2] for entry in generation_contexts], [[], [], [], ["frame-1", "frame-2", "frame-3"]])
+            self.assertEqual(published_ids(), [image.image_id for image in images])
+            self.assertEqual([entry[4] for entry in generation_contexts], [0, 1, 2, 1])
+            self.assertEqual(generation_contexts[3][3]["conclusive_flip_fallbacks"], 3)
+            self.assertEqual(sum(generation_contexts[3][3]["conclusive_pairs_by_edit_type"].values()), 0)
+            self.assertEqual(selection_contexts[3]["matched_test_counts"],
+                             {"conclusive_pairs": 0, "violations": 0, "flip_fallbacks": 3, "flip_fallback_violations": 1})
+            for context, expected_size in ((generation_contexts[3][1], 3), (selection_contexts[3]["matched_prior_attempts"], 2)):
+                self.assertEqual(len(context), expected_size)
+                self.assertTrue(all(entry["tested_route"] == "horizontal_flip_fallback" for entry in context))
+                violation = next(entry for entry in context if entry["detector"] == "potential_violation")
+                self.assertEqual(violation["lost_classes"], {"car": 1})
 
     def test_code_flip_uses_transformed_boxes_and_a_baseline_detection(self):
         image = TestImage("frame", Path("frame.png"), 100, 100, [CAR])

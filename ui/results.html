@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101112">
+  <title>Results · Metamorph</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/results.css">
+  <script src="/results.js" defer></script>
+</head>
+<body class="results-page">
+  <header class="masthead">
+    <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Metamorph</span></a>
+    <nav class="app-nav" aria-label="Workspace">
+      <a id="live-run" href="/workspace">Live Run</a><a href="/results" aria-current="page">Results</a><a id="overview-new-run" href="/new-run" hidden>New Run</a><a href="/history">Run History</a>
+    </nav>
+    <span class="connection" id="results-connection" role="status"><i></i><span>Connecting</span></span>
+  </header>
+  <main class="results-overview">
+    <div class="overview-heading">
+      <div><h1>Results at a glance</h1><p id="overview-coverage" class="overview-coverage"></p></div>
+      <div class="overview-actions">
+        <label for="overview-run" class="sr-only">Run</label>
+        <select id="overview-run" disabled><option value="">Loading runs</option></select>
+        <button id="open-export" type="button" class="primary" disabled>Export cases <span aria-hidden="true">↓</span></button>
+      </div>
+    </div>
+    <p id="overview-empty" class="overview-empty" role="status">Loading detector results…</p>
+    <div id="overview-content" hidden>
+      <section class="overview-insights" aria-label="Key findings">
+        <button type="button" class="overview-insight" data-mode="baseline" aria-pressed="true">
+          <span class="insight-category">Missed in the originals</span>
+          <strong id="baseline-insight"></strong><span id="baseline-insight-count" class="insight-count"></span>
+        </button>
+        <button type="button" class="overview-insight" data-mode="robustness" aria-pressed="false">
+          <span class="insight-category">Lost after editing</span>
+          <strong id="robustness-insight"></strong><span id="robustness-insight-count" class="insight-count"></span>
+        </button>
+      </section>
+      <section class="overview-feature" id="featured-finding" aria-labelledby="feature-title">
+        <div class="feature-header">
+          <div>
+            <h2 id="feature-title"></h2>
+            <p id="feature-count" aria-live="polite"></p>
+          </div>
+          <div class="overview-actions">
+            <button id="focus-pair" class="overview-button" type="button" aria-pressed="true">Focus object</button>
+            <a id="inspect-case" class="overview-button" href="/workspace">Inspect case <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <div class="overview-pair" id="overview-pair"></div>
+        <div class="overview-legend" aria-label="Box legend">
+          <span><i class="overview-swatch matched"></i>Detected</span>
+          <span><i class="overview-swatch missed"></i>Missed in the original</span>
+          <span id="legend-after"><i class="overview-swatch lost"></i>Lost after edit</span>
+          <span id="example-original-misses" class="case-original-misses" hidden></span>
+        </div>
+      </section>
+      <details class="overview-breakdown">
+        <summary>Explore the failure map and all matching cases</summary>
+        <section id="overview-metrics" class="overview-metrics" aria-label="Run totals"></section>
+        <div class="overview-lower">
+        <section class="overview-map" aria-labelledby="map-title">
+          <div class="map-header">
+            <h2 id="map-title">Failure map</h2>
+            <div class="overview-actions">
+              <div class="overview-segment" role="group" aria-label="Failure view">
+                <button type="button" data-mode="robustness" aria-pressed="true">Lost after edit</button>
+                <button type="button" data-mode="baseline" aria-pressed="false">Already missed</button>
+              </div>
+              <label class="sr-only" for="result-size">Object size</label>
+              <select id="result-size" title="Small objects have a short side below 16 source pixels">
+                <option value="all">All sizes</option>
+                <option value="small">Small objects</option>
+              </select>
+            </div>
+          </div>
+          <div class="overview-table-wrap" id="failure-map"></div>
+          <p class="map-key"><span aria-hidden="true">◇</span> Fewer than 5 eligible objects</p>
+        </section>
+        <section class="overview-cases" aria-labelledby="matching-title">
+          <div class="matching-header"><h2 id="matching-title">Matching cases</h2><span id="matching-count"></span></div>
+          <div id="matching-cases" class="matching-cases"></div>
+        </section>
+        </div>
+      </details>
+    </div>
+    <dialog id="export-modal" class="overview-dialog">
+      <form method="dialog" id="export-form">
+        <div class="feature-header"><h2>Export cases</h2><button type="submit" value="close" class="overview-button" aria-label="Close export">✕</button></div>
+        <label for="export-scope">Cases</label>
+        <select id="export-scope"><option value="all">All matching cases</option><option value="current">Current case</option></select>
+        <p id="export-summary" role="status"></p>
+        <details class="export-list"><summary>Case list</summary><ul id="export-case-list"></ul></details>
+        <fieldset class="export-formats">
+          <legend class="sr-only">Download format</legend>
+          <label><input type="radio" name="format" value="training" checked><span><strong>Training images + labels</strong><small>YOLO ZIP with clean images</small></span></label>
+          <label><input type="radio" name="format" value="findings"><span><strong>Failure results</strong><small>CSV with one row per affected object</small></span></label>
+          <label><input type="radio" name="format" value="evidence"><span><strong>Evidence bundle</strong><small>Image pairs, available masks and coordinates</small></span></label>
+        </fieldset>
+        <p id="export-feedback" role="status"></p>
+        <button type="button" id="download-results" class="primary">Download</button>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

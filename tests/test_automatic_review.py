@@ -11,13 +11,72 @@ from PIL import Image, ImageDraw
 
 import main
 from amt.mr_generation.automatic_review import AutomaticReview, InsufficientEvidence
+from amt.mr_generation.model_io import model_call, trace_image, trace_models
 from amt.mr_generation.records import SelectionDecision
 from amt.mr_generation.segmentation import MaskNeedsReview, OneFormerMasks
 from amt.mr_generation.visdrone_test_loader import TestImage
 
 
 class AutomaticReviewTests(TestCase):
-    def test_alternate_mr_stops_on_first_conclusive_yolo_violation(self):
+    def test_diffusion_retries_same_mr_through_third_seed_before_reselection(self):
+        for kind, section, valid_attempt in (("flux_masked_edit", "flux", None),
+                                             ("instruct_edit", "instruct", 3),
+                                             ("flux_masked_edit", "flux", 2)):
+            with self.subTest(kind=kind, valid_attempt=valid_attempt), TemporaryDirectory() as directory:
+                root = Path(directory)
+                image = TestImage("frame", root / "frame.png", 100, 100, [])
+                original_mr = {"mr_id": "MR-frame-I1", "type": kind,
+                               "gherkin": "Given a source image, apply the requested edit and verify labels.",
+                               "parameters": {"operation": "insert"},
+                               "expected": {"class_change": "add", "annotation_rule": "Verify added labels."}}
+                alternate = {"mr_id": "2", "type": "code_image",
+                             "gherkin": "Given a labeled image, mirror it and retain the image labels.",
+                             "parameters": {"operation": "horizontal_flip"},
+                             "expected": {"class_change": "preserve", "annotation_rule": "Mirror the labels."}}
+                (root / "candidates.jsonl").write_text(json.dumps({"status": "accepted", "image_id": "frame",
+                    "retrieved_mr_ids": [], "candidates": [alternate]}) + "\n")
+                selection = root / "candidates.selection-I1.jsonl"
+                settings = {"ollama_host": "http://127.0.0.1:11434", "timeout_s": 10, section: {"seed": 10},
+                            "selector": {"num_ctx": 4096, "model": "selector"}}
+                args = Namespace(execute_code=True, flux=True, instruct=True)
+                reviewer = Mock(options={"max_candidates": 3, "max_edit_attempts": 3})
+                sequence = []
+
+                def write_attempt(_args, retry_settings, _dataset, _output, staged_selection, **_kwargs):
+                    row = json.loads(staged_selection.read_text())
+                    mr = row["selected_mr"]
+                    if mr["type"] == kind:
+                        self.assertEqual(mr, original_mr)
+                        sequence.append(retry_settings[section]["seed"])
+                        result = "pass" if row["edit_attempt"] == valid_attempt else "fail"
+                    else:
+                        sequence.append("alternate edit")
+                        result = "pass"
+                    staged_selection.with_suffix(".validation-summary.jsonl").write_text(
+                        json.dumps({"image_id": "frame", "status": result}) + "\n")
+
+                def select(_messages, candidate_ids, **_kwargs):
+                    sequence.append("select alternate")
+                    return SelectionDecision(selected_candidate_id=candidate_ids[0], reason="Use the flip.")
+
+                def report(_image, _mr, _edit, _gate, _review, _settings, record, *_args):
+                    record.update(status="satisfied", reason="The edited image passed.")
+
+                original = {"candidate_index": "1", "selected_mr": original_mr}
+                with (patch.object(main, "run_pipeline", side_effect=write_attempt),
+                      patch.object(main.OllamaStages, "select_candidate", side_effect=select),
+                      patch.object(main, "evaluate_saved_edit", side_effect=report)):
+                    record, attempts = main.recover_selected_edit(image, root, selection, settings, args,
+                        {"image_id": "frame", "iteration": 1}, original, True, Mock(), reviewer)
+                expected = [11] if valid_attempt == 2 else [11, 12]
+                if valid_attempt is None:
+                    expected += ["select alternate", "alternate edit"]
+                self.assertEqual(sequence, expected)
+                self.assertEqual(record["status"], "satisfied")
+                self.assertEqual([item["seed"] for item in attempts if "seed" in item],
+                                 [number for number in expected if isinstance(number, int)])
+
+    def test_alternate_mr_runs_when_selector_declines_and_stops_on_conclusive_violation(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             image = TestImage("frame", root / "frame.png", 100, 100, [])
@@ -45,12 +104,21 @@ class AutomaticReviewTests(TestCase):
             def record_violation(_image, _mr, _edit, _gate, _review, _settings, record, *_args):
                 record.update(status="potential_violation", reason="One source match was lost")
 
-            with (patch.object(main.OllamaStages, "select_candidate", return_value=SelectionDecision(
-                      selected_candidate_id="A", reason="The flip preserves objects.")) as select,
+            def decline(_messages, _candidate_ids, *, stage):
+                decision = SelectionDecision(selected_candidate_id=None, reason="The selector did not choose a candidate.")
+                with model_call(stage, "test-selector") as call:
+                    call.output = decision.model_dump()
+                return decision
+
+            with (trace_models(root / "candidates.jsonl"),
+                  patch.object(main.OllamaStages, "select_candidate", side_effect=decline) as select,
                   patch.object(main, "run_pipeline", side_effect=finish_validation) as run,
                   patch.object(main, "evaluate_saved_edit", side_effect=record_violation)):
+                trace_image("previous-frame", root / "previous-frame.png")
                 result, attempts = main.recover_selected_edit(image, root, selection, settings, args,
                     {"image_id": image.image_id, "iteration": 1}, original, False, Mock(), reviewer)
+            trace = next((root / "candidates.model-io").glob("run-*/image-frame/*-mr-selection-recovery.json"))
+            self.assertEqual(json.loads(trace.read_text())["image_id"], image.image_id)
             self.assertEqual(result["test_route"], "recovered_mr")
             self.assertEqual(result["status"], "potential_violation")
             self.assertEqual(len(attempts), 1)
@@ -115,3 +183,42 @@ class AutomaticReviewTests(TestCase):
                 edited.save(follow)
                 with self.assertRaisesRegex(InsufficientEvidence, "outside the edit mask"):
                     reviewer.derive(image, mr, follow, mask, "different-digest")
+
+    def test_small_neighbor_overlap_is_clipped_and_large_overlap_is_rejected(self):
+        target = {"instance_ref": "frame:0", "class_name": "car", "box_xywh_norm": [0.5, 0.5, 0.2, 0.2]}
+        neighbor = {"instance_ref": "frame:1", "class_name": "car", "box_xywh_norm": [0.66, 0.5, 0.16, 0.2]}
+        frame = TestImage("frame", Path("frame.png"), 100, 100, [target, neighbor])
+        recovery = Mock(options={"relaxed_mask_iou": 0.35})
+        model = OneFormerMasks({"checkpoint_dir": "oneformer", "target_box_iou_threshold": 0.5,
+                                 "target_box_iou_margin": 0.1}, main.PROJECT_ROOT, recovery)
+        model.label_ids = {"car": 1}
+        labels = np.zeros((100, 100), dtype=int)
+        labels[40:60, 40:60] = 1
+        result = {"segmentation": SimpleNamespace(numpy=lambda: labels),
+                  "segments_info": [{"label_id": 1, "score": 0.9, "id": 1}]}
+        mask, details = model.match_target(frame, target, result, (0, 0, 100, 100))
+        self.assertTrue(mask[40:60, 40:58].all())
+        self.assertFalse(mask[:, 58:].any())
+        self.assertEqual(details["protected_pixels_removed"], 40)
+
+        neighbor["box_xywh_norm"] = [0.55, 0.5, 0.2, 0.2]
+        with self.assertRaisesRegex(MaskNeedsReview, "too much of the mask"):
+            model.match_target(frame, target, result, (0, 0, 100, 100))
+
+    def test_insertion_tries_dirt_and_smaller_observed_footprint(self):
+        target = {"instance_ref": "frame:0", "class_name": "car", "box_xywh_norm": [0.15, 0.15, 0.2, 0.2]}
+        smaller = {"instance_ref": "frame:1", "class_name": "car", "box_xywh_norm": [0.8, 0.8, 0.08, 0.08]}
+        frame = TestImage("frame", Path("frame.png"), 100, 100, [target, smaller])
+        model = OneFormerMasks({"checkpoint_dir": "oneformer", "placement_padding_px": 1,
+                                "insertion_surfaces": {"car": ["road"]},
+                                "insertion_alternate_surfaces": {"car": ["dirt-merged"]}},
+                               main.PROJECT_ROOT, Mock())
+        model.label_ids = {"road": 1, "dirt-merged": 2}
+        labels = np.zeros((100, 100), dtype=int)
+        labels[40:53, 40:53] = 2
+        with patch.object(model, "predict", return_value=SimpleNamespace(numpy=lambda: labels)) as predict:
+            mask, details = model.insertion_mask(frame, {"class_name": "car", "count": 1})
+        self.assertEqual(details["surface_classes"], ["road", "dirt-merged"])
+        self.assertTrue(mask.any())
+        self.assertTrue((labels[mask] == 2).all())
+        predict.assert_called_once()

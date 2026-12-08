@@ -59,6 +59,12 @@ class AttemptMemoryTests(TestCase):
             self.assertEqual(json.loads(rows[1]["validation_evidence_json"])["clip_validation"]["cosine_similarity"],
                              [[1, 0], [0, 1]])
             self.assertEqual(reopened.history(image)[0]["missed_additions"], 1)
+            next_image = TestImage("next", Path("images/next.png"), 100, 100, [])
+            coverage = reopened.coverage_summary(next_image, prior_images={image.image_id})
+            self.assertEqual(coverage["conclusive_pairs_by_edit_type"]["flux_masked_edit"], 1)
+            self.assertEqual(coverage["failure_slices"][0]["conclusive_pairs"], 1)
+            self.assertEqual(coverage["failure_slices"][0]["violations"], 1)
+            self.assertEqual(reopened.coverage_summary(next_image, prior_images=set())["failure_slices"], [])
 
     def test_history_prioritizes_same_image_and_omits_generator_identity_from_prompts(self):
         with TemporaryDirectory() as temporary:
@@ -77,9 +83,21 @@ class AttemptMemoryTests(TestCase):
             self.assertEqual([entry["same_image"] for entry in history], [True, False])
             self.assertTrue(all(entry["target_class"] == "car" for entry in history))
             refs = SimpleNamespace(structure="", predefined=SimpleNamespace(rules=""), domain_knowledge="")
-            generator = build_messages(current, "road", refs, "", history=history)
+            coverage = memory.coverage_summary(current)
+            generator = build_messages(current, "road", refs, "", history=history, coverage_summary=coverage,
+                                       goal="coverage")
             self.assertIn("Prior attempt evidence", generator[-1]["content"])
-            selector = json.loads(build_selection_messages(current, None, pool, history=history)[-1]["content"])
-            self.assertEqual(selector["prior_attempt_evidence"], history)
+            self.assertIn("Verified test coverage", generator[-1]["content"])
+            self.assertIn("Explore a compatible operation", generator[-1]["content"])
+            other_candidate = CandidateMR.model_validate({**MR, "parameters": {"operation": "insert", "class_name": "bus"}})
+            selector_pool = {**pool, "B": other_candidate}
+            evidence = memory.candidate_evidence(current, selector_pool, prior_images={"similar", "unrelated"})
+            selector = json.loads(build_selection_messages(current, None, selector_pool, candidate_evidence=evidence)[-1]["content"])
+            attempts = evidence["A"]["matched_prior_attempts"]
+            self.assertEqual(selector["candidates"][0]["matched_prior_attempts"], attempts)
+            self.assertEqual(selector["candidates"][1]["matched_prior_attempts"], [])
+            self.assertEqual(selector["candidates"][0]["matched_test_counts"]["conclusive_pairs"], 0)
+            self.assertEqual(len(attempts), 1)
+            self.assertEqual(attempts[0]["edit"], "needs_review")
             self.assertNotIn("generator_model", generator[-1]["content"])
-            self.assertNotIn("generator_model", selector["prior_attempt_evidence"][0])
+            self.assertNotIn("generator_model", attempts[0])

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ctypes import CDLL
+import gc
 from math import ceil
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -85,13 +87,20 @@ class FluxEditor:
         self.pipeline = pipeline
 
     def release(self) -> None:
-        if self.pipeline is not None:
+        had_pipeline = self.pipeline is not None
+        if had_pipeline:
             # The bitsandbytes 8-bit components remain on the GPU under model offload.
             self.pipeline.remove_all_hooks()
             self.pipeline = None
+            gc.collect()
         if self.torch is not None:
             with self.torch.cuda.device(self.device):
                 self.torch.cuda.empty_cache()
+        if had_pipeline:
+            # FLUX's repeated checkpoint loads can leave large free CPU arenas resident on glibc.
+            trim = getattr(CDLL(None), "malloc_trim", None)
+            if trim is not None:
+                trim(0)
 
     def inpaint(self, image: Image.Image, mask: Image.Image, prompt: str) -> tuple[Image.Image, dict]:
         if self.pipeline is None:

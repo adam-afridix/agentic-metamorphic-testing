@@ -230,7 +230,49 @@ class OneFormerMasks:
                     reasons.append(str(error))
                 else:
                     return mask, {**details, "rejected_mask_attempts": reasons}
+            pad = max(32, ceil(max(right - left, bottom - top) * 2.5))
+            crop = (max(0, left - pad), max(0, top - pad),
+                    min(image.width, right + pad), min(image.height, bottom + pad))
+            try:
+                localized = self.recovery.locate_target(image, target, crop)
+            except (ImportError, OSError, RuntimeError, ValueError) as error:
+                localized = None
+                reasons.append(f"Independent target localization failed: {error}")
+            if localized is not None:
+                x0, y0, x1, y1 = localized
+                ax0, ay0, ax1, ay1 = pixel_box(target, image)
+                mask = np.zeros((image.height, image.width), dtype=bool)
+                mask[max(y0, ay0):min(y1, ay1), max(x0, ax0):min(x1, ax1)] = True
+                try:
+                    clipped = self.protect_neighbors(image, target, mask)
+                except MaskNeedsReview as error:
+                    reasons.append(str(error))
+                else:
+                    return mask, {"target_ref": target["instance_ref"], "target_box_iou": box_iou(
+                        pixel_box(target, image), localized), "mask_source": "grounding_dino_box",
+                        "protected_pixels_removed": clipped, "localization_crop_xyxy": crop,
+                        "rejected_mask_attempts": reasons}
         raise MaskNeedsReview("; ".join(dict.fromkeys(reasons)))
+
+    def protect_neighbors(self, image, target, mask):
+        before = np.count_nonzero(mask)
+        x0, y0, x1, y1 = pixel_box(target, image)
+        target_before = np.count_nonzero(mask[y0:y1, x0:x1])
+        touched = []
+        for other in image.instances:
+            if other["instance_ref"] == target["instance_ref"]:
+                continue
+            left, top, right, bottom = pixel_box(other, image)
+            area = mask[top:bottom, left:right]
+            if area.any():
+                touched.append(other["instance_ref"])
+                area[:] = False
+        removed = before - np.count_nonzero(mask)
+        if removed and (self.recovery is None or not target_before
+                        or np.count_nonzero(mask[y0:y1, x0:x1]) < 0.75 * target_before
+                        or removed > 0.25 * before):
+            raise MaskNeedsReview(f"Protecting neighboring annotations would remove too much of the mask: {', '.join(touched)}")
+        return int(removed)
 
     def match_target(self, image, target, result, crop):
         source_class = target["class_name"]
@@ -260,12 +302,7 @@ class OneFormerMasks:
         iou, segment, mask_box = matches[0]
         mask = np.zeros((image.height, image.width), dtype=bool)
         mask[top:bottom, left:right] = segments == segment["id"]
-        for other in image.instances:
-            if other["instance_ref"] == target["instance_ref"]:
-                continue
-            x0, y0, x1, y1 = pixel_box(other, image)
-            if mask[y0:y1, x0:x1].any():
-                raise MaskNeedsReview(f"Target mask touches protected annotation {other['instance_ref']}")
+        clipped = self.protect_neighbors(image, target, mask)
         corroborated = iou < threshold
         if corroborated:
             try:
@@ -275,40 +312,62 @@ class OneFormerMasks:
             if not confirmed:
                 raise MaskNeedsReview("Grounding DINO did not corroborate the lower-IoU mask")
         return mask, {"target_ref": target["instance_ref"], "target_box_iou": iou,
+                      "mask_source": "oneformer_instance", "protected_pixels_removed": clipped,
                       "instance_score": segment["score"], "segment_id": segment["id"],
                       "segmentation_crop_xyxy": crop, "independently_corroborated": corroborated}
 
     def insertion_mask(self, image: TestImage, parameters: dict) -> tuple[np.ndarray, dict]:
         class_name = parameters["class_name"]
         surfaces = self.settings["insertion_surfaces"].get(class_name, [])
-        label_ids = [self.label_ids[name] for name in surfaces if name in self.label_ids]
-        if not label_ids:
+        if not any(name in self.label_ids for name in surfaces):
             raise MaskNeedsReview(f"No supported insertion surface for {class_name}")
         boxes = [pixel_box(instance, image) for instance in image.instances if instance["class_name"] == class_name]
         sizes = [(x1 - x0, y1 - y0) for x0, y0, x1, y1 in boxes if x1 > x0 and y1 > y0]
         if not sizes:
             raise MaskNeedsReview(f"No same-class annotation to estimate the scale of an inserted {class_name}")
         padding = self.settings["placement_padding_px"]
-        rx = ceil(median(w for w, _ in sizes) / 2) + padding
-        ry = ceil(median(h for _, h in sizes) / 2) + padding
+        labels = self.predict(image, "semantic").numpy()
+        footprint = (median(w for w, _ in sizes), median(h for _, h in sizes))
+        policies = [(surfaces, footprint)]
+        if self.recovery is not None:
+            extra = self.settings.get("insertion_alternate_surfaces", {}).get(class_name, [])
+            expanded = list(dict.fromkeys([*surfaces, *extra]))
+            if expanded != surfaces:
+                policies.append((expanded, footprint))
+            # A smaller labeled instance provides an observed scale for a more distant insertion.
+            smaller = sorted(sizes, key=lambda size: size[0] * size[1])[len(sizes) // 4]
+            if smaller[0] * smaller[1] < footprint[0] * footprint[1]:
+                policies.append((expanded, smaller))
+        for allowed, (width, height) in policies:
+            ids = [self.label_ids[name] for name in allowed if name in self.label_ids]
+            eligible = np.isin(labels, ids).astype(np.uint8)
+            rx, ry = ceil(width / 2) + padding, ceil(height / 2) + padding
+            result = self.place_insertions(image, eligible, parameters["count"], rx, ry, padding)
+            if result is not None:
+                mask, regions = result
+                return mask, {"surface_classes": allowed, "placement_boxes_xyxy": regions,
+                              "placement_object_size_wh": [width, height]}
+        raise MaskNeedsReview("No clear semantic region fits the requested insertion count")
+
+    @staticmethod
+    def place_insertions(image, eligible, count, rx, ry, padding):
         kernel_width, kernel_height = 2 * rx + 1, 2 * ry + 1
         if kernel_width > image.width or kernel_height > image.height:
-            raise MaskNeedsReview("Insertion footprint is larger than the source image")
-        eligible = np.isin(self.predict(image, "semantic").numpy(), label_ids).astype(np.uint8)
+            return None
         for instance in image.instances:
             x0, y0, x1, y1 = pixel_box(instance, image)
             eligible[max(0, y0 - padding):y1 + padding, max(0, x0 - padding):x1 + padding] = 0
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, kernel_height))
         mask = np.zeros_like(eligible, dtype=bool)
         regions = []
-        for _ in range(parameters["count"]):
+        for _ in range(count):
             centers = cv2.erode(eligible, kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
             if not centers.any():
-                raise MaskNeedsReview("No clear semantic region fits the requested insertion count")
+                return None
             clearance = cv2.distanceTransform(centers, cv2.DIST_L2, 5)
             _, _, _, (x, y) = cv2.minMaxLoc(clearance)
             x0, y0, x1, y1 = x - rx, y - ry, x + rx + 1, y + ry + 1
             mask[y0:y1, x0:x1] = True
             eligible[max(0, y0 - padding):y1 + padding, max(0, x0 - padding):x1 + padding] = 0
             regions.append([x0, y0, x1, y1])
-        return mask, {"surface_classes": surfaces, "placement_boxes_xyxy": regions}
+        return mask, regions

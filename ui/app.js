@@ -18,6 +18,8 @@ let jobRun;
 let progress;
 let modelCalls = [];
 let configuredModels = [];
+let canControlRun = false;
+let stopRequestActive = false;
 const modelNodes = new Map();
 let lastStageRender = "";
 let lastDockRender = "";
@@ -50,14 +52,15 @@ const statuses = {
   edited: ["Edited", "positive"], executed: ["Executed", "positive"],
   satisfied: ["Satisfied", "positive"], potential_violation: ["Potential violation", "negative"],
   violated: ["Violated", "negative"], inconclusive: ["Inconclusive", "review"],
-  needs_review: ["Needs review", "review"], stale_validation: ["Stale validation", "review"],
+  needs_review: ["Unverified", "review"], unverified: ["Unverified", "review"],
+  stale_validation: ["Stale validation", "review"],
   no_selection: ["No selection", "review"],
   pending: ["Awaiting checks", "live"], awaiting_detector: ["Waiting for YOLO", "live"],
-  fallback_pending: ["YOLO fallback queued", "live"],
+  fallback_pending: ["Automatic recovery queued", "live"],
   testing: ["Testing", "live"], skipped: ["Skipped", "neutral"],
   not_tested: ["Not tested", "neutral"],
 };
-const stopStatuses = new Set(["error", "fail", "needs_review", "no_selection", "stale_validation"]);
+const stopStatuses = new Set(["error", "fail", "needs_review", "unverified", "no_selection", "stale_validation"]);
 
 function element(tag, className, label) {
   const node = document.createElement(tag);
@@ -166,6 +169,8 @@ function updateUrl() {
   const followingActiveRun = followLive && selectedRun === jobRun && job?.exitCode === null;
   if (selectedCase && !followingActiveRun) params.set("case", selectedCase);
   history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : ""));
+  const results = byId("results-tab");
+  if (results) results.href = selectedRun ? "/results?" + new URLSearchParams({ run: selectedRun }) : "/results";
 }
 
 function renderImage(area, url, label, missing, predictions, color, missed) {
@@ -537,11 +542,13 @@ function renderOutputs(current, live) {
     }
     card.open = previous.get(key)?.open ?? Boolean(visuals.length);
     card.tabIndex = -1;
-    const summary = element("summary", "", name);
+    const summary = element("summary", "", key === "selection" ? "Chosen MR" : name);
     const status = element("span", "badge");
     badge(status, record.status, "Recorded");
     summary.append(" ", status);
-    const note = record.reason || record.error || record.scene_description || record.selected_mr?.gherkin;
+    const note = key === "selection"
+      ? record.selected_mr?.gherkin || record.reason
+      : record.reason || record.error || record.scene_description || record.selected_mr?.gherkin;
     if (isStop) {
       card.classList.add("stop-step");
       card.dataset.tone = status.dataset.tone;
@@ -865,11 +872,18 @@ function renderMetrics() {
   byId("inconclusive-count").textContent = `${inconclusive} inconclusive`;
   const waitingForDetector = activeFullRun() && !tested.length
     && !/YOLO|horizontal flip fallback/i.test(currentJob?.progress?.stage || "");
-  const jobStatus = waitingForDetector ? "YOLO runs after batch validation"
+  const jobStatus = currentJob?.stopping ? "Stopping run"
+    : currentJob?.stopRequested && currentJob.exitCode !== null ? "Run stopped"
+    : waitingForDetector ? "Preparing the current batch for YOLO"
     : currentJob?.exitCode === null ? "Pipeline running"
     : currentJob ? (currentJob.exitCode === 0 ? "Run complete" : `Run exited with code ${currentJob.exitCode}`)
     : selectedRun ? "Saved run" : "";
   byId("job-status").textContent = currentJob ? `${jobStatus} · ${duration(currentJob.elapsed)}` : jobStatus;
+  const stopButton = byId("stop-run");
+  const activeJob = job && job.exitCode === null;
+  stopButton.hidden = !canControlRun || !activeJob;
+  stopButton.disabled = stopRequestActive || Boolean(job?.stopping);
+  stopButton.textContent = stopRequestActive || job?.stopping ? "Stopping…" : "Stop run";
   byId("log-panel").hidden = !currentJob;
   if (currentJob) byId("log").textContent = currentJob.log || "Waiting for pipeline output…";
   const followButton = byId("follow");
@@ -911,6 +925,7 @@ async function refreshWorkspace() {
     const summary = await request("/api/runs");
     const previousJobRun = jobRun;
     job = summary.job;
+    canControlRun = summary.canLaunch !== false && summary.canStop === true;
     jobRun = job && (summary.runs.find((id) => id.startsWith(job.folder + "/"))
       || `${job.folder}/candidates`);
     const runs = [...new Set([...(jobRun ? [jobRun] : []), ...summary.runs])];
@@ -971,6 +986,20 @@ byId("follow").addEventListener("click", async () => {
   followLive = true;
   await currentRefresh;
   refresh();
+});
+byId("stop-run").addEventListener("click", async () => {
+  if (stopRequestActive || !canControlRun || !job || job.exitCode !== null) return;
+  stopRequestActive = true;
+  renderMetrics();
+  try {
+    await request("/api/stop", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    await refresh();
+  } catch (error) {
+    byId("job-status").textContent = error.message;
+  } finally {
+    stopRequestActive = false;
+    renderMetrics();
+  }
 });
 mask.addEventListener("change", renderCase);
 boxes.addEventListener("change", renderCase);

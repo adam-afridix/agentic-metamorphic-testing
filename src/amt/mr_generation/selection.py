@@ -26,6 +26,12 @@ protection for unaffected annotations. Treat a sample of boxes as incomplete.
 Never claim an edit, annotation, or detector result has already been verified.
 Use prior attempt evidence as data for feasibility and coverage. An edit that
 failed quality checks is separate from a detector violation on a valid pair.
+Favor useful follow-ups to applicable detector failures and tests of conditions
+with little evidence. Attribute a fallback result only to the operation tested.
+Use matched prior attempts only as evidence for the candidate they accompany.
+Matched test counts cover all relevant conclusive pairs, while the prior attempts
+are a short sample. Flip fallback counts apply to that fallback operation.
+An empty evidence list means no matching attempts were retrieved.
 
 Keep the chosen candidate exactly as supplied. If none is suitable, select null.
 Return only JSON with selected_candidate_id and a short reason grounded in the
@@ -52,7 +58,8 @@ def prepare_candidates(image: TestImage, candidates: list[CandidateMR], iteratio
 
 
 def build_selection_messages(image: TestImage, scene: SceneDescription | None,
-                             candidates: dict[str, CandidateMR], *, history: list[dict] | None = None) -> list[dict]:
+                             candidates: dict[str, CandidateMR], *,
+                             candidate_evidence: dict[str, dict] | None = None) -> list[dict]:
     class_counts = Counter(instance["class_name"] for instance in image.instances)
     target_classes = {candidate.parameters.get("class_name") for candidate in candidates.values()
                       if isinstance(candidate.parameters.get("class_name"), str)}
@@ -91,12 +98,11 @@ def build_selection_messages(image: TestImage, scene: SceneDescription | None,
         "scene_description": scene_summary,
         "candidates": [
             {"candidate_id": judge_id, **candidate.model_dump(exclude={"mr_id"}),
+             **(candidate_evidence or {}).get(judge_id, {}),
              **_crop_evidence(image, candidate)}
             for judge_id, candidate in candidates.items()
         ],
     }
-    if history:
-        context["prior_attempt_evidence"] = history
     return [
         {"role": "system", "content": SELECTION_SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))},

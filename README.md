@@ -85,6 +85,13 @@ With PyYAML installed, the center displays
 all models configured for the pipeline. Without PyYAML, it displays models
 observed in the selected case's trace.
 
+Open **Results** to compare baseline misses and objects lost after validated
+edits. The failure map links each class and test condition to the corresponding
+image pairs. Results update as YOLO comparisons finish. In a local workspace,
+**Export cases** downloads selected originals or edited images with verified
+YOLO labels, a findings CSV, or an evidence ZIP. Flip fallbacks appear as their
+own test condition.
+
 To view the workspace on another device on your Wi-Fi, add `--share-on`
 with the host's Wi-Fi IPv4 address and subnet prefix. For example, run
 `python scripts/serve_ui.py --port 8766 --share-on 192.168.1.25/24` on the
@@ -436,11 +443,17 @@ tracking or temporal behavior.
 When `horizontal_flip_fallback` is enabled, a full run uses the first
 `--limit` dataset images as its test set, including when resuming. With
 `automatic_recovery.enabled`, it retries weak OneFormer masks on up to two
-target crops. A mask below the normal IoU threshold needs corroboration from
-Grounding DINO and still needs to pass the neighboring-object check. Uncertain
-validation checks receive one retry. The pipeline can use up to three eligible
-MRs and two edit seeds per diffusion MR. It keeps the first conclusive YOLO
-verdict, including potential violations.
+target crops. It can trim small overlaps out of the edit mask to preserve
+neighboring objects. Grounding DINO can corroborate a lower-IoU mask or supply a
+unique target box for a last mask attempt. Insertions can try compatible terrain
+and a smaller size observed in the source annotations. The pipeline records an
+unverified attempt and continues automatically when it cannot substantiate an
+edit. Uncertain validation checks receive one retry. The pipeline can use up to
+three eligible MRs. After an image edit fails validation, FLUX, InstructPix2Pix,
+and seeded noise edits can use up to three seeds for the same MR, including the
+initial edit, before trying another candidate. A deterministic transform with
+fixed parameters can only produce one distinct result. The pipeline keeps the
+first conclusive YOLO verdict, including potential violations.
 
 When these attempts yield no conclusive verdict, the pipeline uses a horizontal
 flip with analytically mirrored boxes. The fallback passes when YOLO matches at
@@ -469,11 +482,17 @@ separate YOLO verdict. Validation and detector runs update the attempt for the
 exact saved image pair. Regeneration keeps earlier attempts and images,
 including when the JSONL reports are replaced with `--overwrite`.
 
-MR generation and selection use a small vectorless query. They receive recent
-attempts for the same image first, then cases with a matching operation, target
-class, or similar box size and edge proximity. Set `mr_generation.memory.enabled`
-to `false` in `config.yaml` to disable memory. The default
-`mr_generation.memory.history_limit` sends at most four records per prompt.
+Full detector runs process three images at a time. Each final verdict appears
+as soon as its comparison finishes, and the next batch starts after the
+previous batch's results are in memory. The ensemble generators receive up to
+four relevant attempt records by default and a short coverage summary of
+conclusive detector tests. Flip fallbacks are counted separately. The three
+generators rotate among following up on a failure, exploring an under-tested
+condition, and proposing a comparison. Every goal permits every eligible edit
+type. The selector sees up to two prior attempts per anonymous candidate,
+matched by edit type, operation, and target class when the candidate specifies
+one. Set `mr_generation.memory.enabled` to `false` in `config.yaml` to disable
+memory or change `mr_generation.memory.history_limit` to tune retrieval.
 Previously saved pairs enter memory when they are encountered by validation
 or detector testing. JSONL reports remain available for detailed inspection.
 

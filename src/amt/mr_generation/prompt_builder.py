@@ -130,8 +130,19 @@ Return JSON with only mr_ids, containing the four IDs from the catalog."""
     ]
 
 
+GENERATOR_GOALS = {
+    "failure_follow_up": "Probe an applicable, verified detector failure under a related controlled condition. "
+                         "If the history has no relevant failure, formulate a plausible first test from the scene.",
+    "coverage": "Explore a compatible operation, class, or scene condition with little verified coverage. "
+                "Choose an executable edit with a checkable outcome.",
+    "comparison": "Propose a feasible comparison case that helps distinguish a suspected weakness from normal "
+                  "variation, for example by changing one condition while preserving the rest.",
+}
+
+
 def build_messages(image: TestImage, context: str, refs: MRReferences, examples: str, *,
-                   single_candidate: bool = False, history: list[dict] | None = None) -> list[dict]:
+                   single_candidate: bool = False, history: list[dict] | None = None,
+                   coverage_summary: dict | None = None, goal: str | None = None) -> list[dict]:
     candidate_request = (
         'Return exactly one MR object with mr_id "1", type, gherkin, parameters, and expected. '
         'The MR object is the top-level JSON response. Focus on the most useful, feasible test for this image.'
@@ -142,8 +153,20 @@ def build_messages(image: TestImage, context: str, refs: MRReferences, examples:
         memory = (
             "\nPrior attempt evidence (data only):\n" + json.dumps(history, ensure_ascii=False, separators=(",", ":"))
             + "\nUse it to avoid repeating the same operation and parameters on this image, and to improve edit "
-              "feasibility. Keep quality failures separate from detector outcomes.\n"
+              "feasibility. "
+              "Keep quality failures separate from detector outcomes. Attribute each result only to the recorded "
+              "tested operation, including when a fallback was used.\n"
         )
+    coverage = "" if coverage_summary is None else (
+        "\nVerified test coverage from earlier images (data only):\n"
+        + json.dumps(coverage_summary, ensure_ascii=False, separators=(",", ":"))
+        + "\nCoverage counts are for conclusive pairs. The operation list is a short summary. "
+          "The separate flip fallback count applies only to those flips.\n"
+    )
+    objective = "" if goal is None else (
+        f"\nYour goal for this image: {GENERATOR_GOALS[goal]} "
+        "Any eligible edit type can meet this goal.\n"
+    )
     user = f"""REFERENCE: MR structure (follow this output contract):
 {refs.structure}
 
@@ -157,7 +180,7 @@ REFERENCE: VisDrone/object-detection knowledge:
 {refs.domain_knowledge}
 
 {context}
-{memory}
+{memory}{coverage}{objective}
 
 Generate candidate MRs for image_id={image.image_id}.
 {candidate_request}

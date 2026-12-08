@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import main
 from amt.mr_generation.generation_schema import generation_schema
@@ -13,6 +13,27 @@ from amt.mr_generation.visdrone_test_loader import TestImage
 
 
 class OllamaGenerationTests(TestCase):
+    def test_ensemble_rotates_prompt_goals_across_all_generators(self):
+        image = TestImage("frame", Path("frame.jpg"), 100, 100, [])
+        candidate = CandidateMR.model_validate(
+            {"mr_id": "1", "type": "code_image", "gherkin": "Given a road, flip it and preserve the labeled boxes.",
+             "parameters": {"operation": "horizontal_flip"},
+             "expected": {"class_change": "preserve", "annotation_rule": "Mirror all boxes."}})
+        analysis = Mock()
+        analysis.retrieve_mrs.return_value = {}
+        generators = [Mock(model=name) for name in ("qwen", "gemma", "kimi")]
+        for generator in generators:
+            generator.generate_candidates.return_value = [candidate]
+        coverage = {"conclusive_pairs_by_edit_type": {"code_image": 1}}
+        for offset in range(3):
+            main.generate_pool(image, Mock(), analysis, generators, include_image=False, ensemble=True,
+                               coverage_summary=coverage, goal_offset=offset)
+        assigned = [[call.kwargs["goal"] for call in generator.generate_candidates.call_args_list]
+                    for generator in generators]
+        self.assertEqual(assigned, [["failure_follow_up", "coverage", "comparison"],
+                                    ["coverage", "comparison", "failure_follow_up"],
+                                    ["comparison", "failure_follow_up", "coverage"]])
+
     def test_detector_coverage_sends_all_eligible_edit_types_to_the_selector(self):
         candidates = [
             {"mr_id": "1", "type": "code_image", "gherkin": "Given an image, when rotated, then rotate its boxes.",

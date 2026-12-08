@@ -13,7 +13,7 @@
     <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Metamorph</span></a>
     <span class="project">VisDrone <span aria-hidden="true">/</span> YOLOv8n</span>
     <nav class="app-nav" aria-label="Workspace">
-      <a href="/workspace">Live Run</a><a href="/new-run" id="new-tab" aria-current="page">New Run</a><a href="/history">Run History</a>
+      <a href="/workspace">Live Run</a><a href="/results">Results</a><a href="/new-run" id="new-tab" aria-current="page">New Run</a><a href="/history">Run History</a>
     </nav>
     <span id="connection" class="connection" role="status"><i></i><span>Connecting</span></span>
   </header>
@@ -22,11 +22,11 @@
     <p id="setup-message" class="page-message surface" role="status">Checking run controls…</p>
     <div id="setup-content" class="setup-grid" hidden>
       <form class="surface setup-card" id="launch">
-        <h2>Run settings</h2>
+        <h2>Test setup</h2>
         <label for="preset">Pipeline preset</label>
         <select id="preset" name="preset" required></select>
         <label for="limit">Image limit</label>
-        <input id="limit" name="limit" type="number" min="1" max="100" value="1" required>
+        <input id="limit" name="limit" type="number" min="1" max="100" value="10" required>
         <dl class="setup-config">
           <div><dt>Configured dataset</dt><dd id="setup-dataset">—</dd></div>
           <div><dt>Detector checkpoint</dt><dd id="setup-detector">—</dd></div>

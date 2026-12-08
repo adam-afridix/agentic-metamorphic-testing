@@ -4,7 +4,7 @@ const params = new URLSearchParams(location.search);
 const connection = byId("connection");
 const statusText = {
   saved: ["Saved artifacts", "neutral"], running: ["Running", "live"],
-  complete: ["Finished", "positive"], errors: ["Finished with errors", "negative"],
+  complete: ["Finished", "positive"], stopped: ["Stopped", "neutral"], errors: ["Finished with errors", "negative"],
   unknown: ["Status unavailable", "review"],
 };
 let historyData;
@@ -74,6 +74,7 @@ function showHistory() {
     const actions = element("td");
     const links = element("div", undefined, "history-links");
     links.append(link("Open run", liveUrl));
+    if (run.passed || run.violations || run.inconclusive) links.append(link("Results", "/results?" + new URLSearchParams({run: run.id})));
     for (const [label, url] of [["Model I/O", run.report], ["Execution log", run.log]]) {
       if (!url) continue;
       const artifact = link(label, url);
@@ -84,6 +85,8 @@ function showHistory() {
     if (canLaunch && presets[run.preset] && Number.isInteger(run.limit)) {
       const reuse = new URLSearchParams({preset: run.preset, limit: run.limit});
       if (run.upload) reuse.set("upload", run.upload);
+      if (run.dataset) reuse.set("dataset", run.dataset);
+      if (run.model) reuse.set("model", run.model);
       links.append(link("Reuse preset", "/new-run?" + reuse));
     }
     actions.append(links);
@@ -125,11 +128,14 @@ async function checkSetup() {
   try {
     const query = new URLSearchParams({preset});
     if (params.has("upload")) query.set("upload", params.get("upload"));
+    if (params.has("dataset")) query.set("dataset", params.get("dataset"));
+    if (params.has("model")) query.set("model", params.get("model"));
     const setup = await request("/api/setup?" + query);
     if (requestNumber !== setupRequest) return;
     byId("setup-message").hidden = true;
     byId("setup-content").hidden = false;
     byId("setup-dataset").textContent = setup.dataset || "Unavailable";
+    if (setup.image_count) byId("setup-dataset").textContent += ` · ${setup.image_count} images`;
     byId("setup-detector").textContent = setup.detector || "Not used by this preset";
     byId("setup-steps").replaceChildren(...setup.steps.map((step) => element("li", step)));
     const checks = setup.checks.map(({label, state, detail}) => {
@@ -169,6 +175,8 @@ async function initSetup() {
     if (params.has("upload")) {
       byId("limit").value = 1;
       byId("limit").readOnly = true;
+    } else if (params.has("dataset")) {
+      byId("limit").value = 10;
     } else if (Number.isInteger(limit) && limit >= 1 && limit <= 100) {
       byId("limit").value = limit;
     }
@@ -200,7 +208,7 @@ if (page === "history") {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({preset: byId("preset").value, limit: byId("limit").valueAsNumber,
-                              upload: params.get("upload")}),
+                              upload: params.get("upload"), dataset: params.get("dataset"), model: params.get("model")}),
       });
       location.assign("/workspace?" + new URLSearchParams({run: `${launched.folder}/candidates`}));
     } catch (error) {

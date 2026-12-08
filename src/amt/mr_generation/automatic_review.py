@@ -86,12 +86,19 @@ class AutomaticReview:
                 unique.append((box, score))
         return unique
 
-    def confirm_mask(self, image, target, crop, mask_box, minimum):
+    def locate_target(self, image, target, crop):
         with Image.open(image.image_path) as source:
             boxes = self.boxes(source.convert("RGB"), target["class_name"], crop)
         anchor = pixel_box(target, image)
         matches = [box for box, _ in boxes if box_iou(anchor, box) >= 0.5]
-        return len(matches) == 1 and box_iou(mask_box, matches[0]) >= max(0.5, minimum)
+        if len(matches) != 1:
+            return None
+        left, top, right, bottom = matches[0]
+        return floor(left), floor(top), ceil(right), ceil(bottom)
+
+    def confirm_mask(self, image, target, crop, mask_box, minimum):
+        localized = self.locate_target(image, target, crop)
+        return localized is not None and box_iou(mask_box, localized) >= max(0.5, minimum)
 
     def check_added_object(self, image, source, follow_up, box, name):
         """Require a source absence check and a separate follow-up localization."""

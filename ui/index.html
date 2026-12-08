@@ -13,7 +13,7 @@
     <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Metamorph</span></a>
     <span class="project">VisDrone <span aria-hidden="true">/</span> YOLOv8n</span>
     <nav class="app-nav" aria-label="Workspace">
-      <a href="/workspace" aria-current="page">Live Run</a><a href="/new-run" id="new-tab" hidden>New Run</a><a href="/history">Run History</a>
+      <a href="/workspace" aria-current="page">Live Run</a><a href="/results" id="results-tab">Results</a><a href="/new-run" id="new-tab" hidden>New Run</a><a href="/history">Run History</a>
     </nav>
     <span id="connection" class="connection" role="status"><i></i><span>Connecting</span></span>
   </header>
@@ -23,6 +23,8 @@
       <div class="run-actions">
         <label class="sr-only" for="run">Run history</label>
         <select id="run" disabled><option>Loading runs</option></select>
+        <button id="stop-run" class="danger-button" type="button" hidden>Stop run</button>
+        <a id="exit-run" class="secondary" href="/" title="Leave this page; a running pipeline will continue">Exit</a>
         <a class="primary" id="new-run" href="/new-run" hidden><span aria-hidden="true">+</span> New run</a>
       </div>
     </div>
