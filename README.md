@@ -482,9 +482,12 @@ separate YOLO verdict. Validation and detector runs update the attempt for the
 exact saved image pair. Regeneration keeps earlier attempts and images,
 including when the JSONL reports are replaced with `--overwrite`.
 
-Full detector runs process three images at a time. Each final verdict appears
-as soon as its comparison finishes, and the next batch starts after the
-previous batch's results are in memory. The ensemble generators receive up to
+Every detector-evaluation preset in the local web workspace includes YOLO and
+processes three images at a time. Candidate-generation-only does not produce
+detector verdicts. Each verdict appears as soon as its comparison finishes, and
+the next batch starts after the previous batch's results are in memory. Direct
+CLI runs need `--validate-all --test-detector` to use this batched feedback
+loop. The ensemble generators receive up to
 four relevant attempt records by default and a short coverage summary of
 conclusive detector tests. Flip fallbacks are counted separately. The three
 generators rotate among following up on a failure, exploring an under-tested

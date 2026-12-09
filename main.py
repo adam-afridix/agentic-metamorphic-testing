@@ -128,7 +128,7 @@ def pool_digest(record: dict) -> str:
 
 
 def mask_input_digest(image: TestImage, mr: dict, settings: dict) -> str:
-    return image_edit_input_digest(image, mr, settings)
+    return pool_digest({"mask_strategy": 2, "base": image_edit_input_digest(image, mr, settings)})
 
 
 def mask_is_current(image: TestImage, mr: dict, settings: dict, record: dict | None) -> bool:
@@ -140,7 +140,7 @@ def mask_is_current(image: TestImage, mr: dict, settings: dict, record: dict | N
 def flux_input_digest(image: TestImage, mr: dict, mask_path: Path, settings: dict) -> str:
     return pool_digest({"source_sha256": hashlib.sha256(image.image_path.read_bytes()).hexdigest(),
                         "mask_sha256": hashlib.sha256(mask_path.read_bytes()).hexdigest(),
-                        "mr": mr, "settings": settings})
+                        "mr": mr, "settings": settings, "prompt_strategy": 2})
 
 
 def image_edit_input_digest(image: TestImage, mr: dict, settings: dict) -> str:
@@ -646,6 +646,21 @@ def test_saved_pairs(dataset_root: Path, selection_path: Path, settings: dict, *
                        ("mr_id", "mr_type", "status", "reason", "validation_status", "detector_pair_sha256",
                         "source_predictions", "follow_up_predictions")
                        if key in record}
+            if record.get("status") == "skipped" and gate:
+                failed_checks = []
+                for name, status in gate.get("required_checks", {}).items():
+                    if status in {"pass", "not_applicable"}:
+                        continue
+                    validation_path = selection_path.with_suffix(f".{name.replace('_', '-')}.jsonl")
+                    validation_record = read_completed(
+                        validation_path, {"pass", "fail", "needs_review", "unverified", "error"}
+                    ).get(image.image_id, {})
+                    detail = validation_record.get("reason") or status
+                    failed_checks.append(f"{name.replace('_', ' ')}: {detail}")
+                primary["status"] = "edit_failed"
+                primary["reason"] = ("Selected edit failed validation" +
+                                      (f": {', '.join(failed_checks)}" if failed_checks else
+                                       f" ({gate.get('status', 'validation failed')})"))
             if record.get("follow_up_path"):
                 primary["follow_up_path"] = portable_artifact_path(record["follow_up_path"])
             trace_result("Selected MR detector result", record)
@@ -1149,8 +1164,7 @@ def main() -> int:
     selection_path = (output_path.with_name(f"{output_path.stem}.selection-I{args.iteration}.jsonl")
                       if args.select or postprocess else None)
     with trace_models(output_path) if args.show_model_output else nullcontext():
-        if args.limit != 0 and args.select and args.validate_all and args.test_detector and (
-                args.execute_code or args.segment or args.instruct):
+        if args.limit != 0 and args.select and args.validate_all and args.test_detector:
             return run_detector_batches(args, settings, dataset_root, output_path, selection_path,
                                         ensemble=ensemble, parser=parser)
         return run_pipeline(args, settings, dataset_root, output_path, selection_path,
@@ -1538,7 +1552,9 @@ def run_pipeline(args: argparse.Namespace, settings: dict, dataset_root: Path, o
                 edit_record["input_sha256"] = flux_digest
                 edit_path = memory_edit_path(memory, image, mr, edit_record,
                                              flux_directory / mr["mr_id"] / f"{flux_digest[:16]}.png")
-                edit_record.update(flux_editor.edit(image, mask_path, parameters.get("prompt"), edit_path))
+                edit_record.update(flux_editor.edit(image, mask_path, parameters.get("prompt"), edit_path,
+                                                    operation=parameters.get("operation"),
+                                                    class_name=parameters.get("class_name")))
                 if args.validate_all and uncertain_status == "unverified":
                     edit_record["review_status"] = "automatic_verification"
                 flux_edited += 1

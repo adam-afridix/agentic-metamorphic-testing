@@ -55,17 +55,18 @@ STAGES = {"": "Candidates", "selection": "MR selection", "code": "Code edit",
 SELECTION_FILE = re.compile(r"(.+)\.selection-I(\d+)(?:\.([\w-]+))?")
 PRESETS = {
     "generate": [],
-    "select": ["--select", "--iteration", "1"],
-    "code": ["--select", "--iteration", "1", "--execute-code", "--validate-scenario"],
-    "flux": ["--select", "--iteration", "1", "--segment", "--flux", "--validate-scenario"],
-    "instruct": ["--select", "--iteration", "1", "--instruct", "--validate-scenario"],
+    "select": ["--select", "--iteration", "1", "--validate-all", "--test-detector"],
+    "code": ["--select", "--iteration", "1", "--execute-code", "--validate-all", "--test-detector"],
+    "flux": ["--select", "--iteration", "1", "--segment", "--flux", "--validate-all", "--test-detector"],
+    "instruct": ["--select", "--iteration", "1", "--instruct", "--validate-all", "--test-detector"],
     "full": ["--select", "--iteration", "1", "--execute-code", "--segment", "--flux",
              "--instruct", "--validate-all", "--propose-flux-boxes", "--test-detector"],
 }
 PRESET_NAMES = {
-    "full": "Full metamorphic test", "generate": "Generate candidates", "select": "Generate and select MR",
-    "code": "Code edit and scenario validation", "flux": "OneFormer + FLUX and scenario validation",
-    "instruct": "InstructPix2Pix and scenario validation",
+    "full": "Full metamorphic test", "generate": "Generate candidates only",
+    "select": "Select an MR and test with YOLO", "code": "Code edit, validation, and YOLO test",
+    "flux": "OneFormer + FLUX, validation, and YOLO test",
+    "instruct": "InstructPix2Pix, validation, and YOLO test",
 }
 PRESET_STEPS = {
     "--select": "Select an MR", "--execute-code": "Apply a deterministic edit", "--segment": "Prepare a OneFormer mask",

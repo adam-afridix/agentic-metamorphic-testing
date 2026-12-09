@@ -19,13 +19,33 @@
 .overview-insight .insight-category { color: var(--finding); font-size: .77rem; font-weight: 680; }
 .overview-insight strong { font-size: clamp(1rem, 2vw, 1.35rem); line-height: 1.2; letter-spacing: -.023em; }
 .overview-insight .insight-count { color: var(--overview-muted); font-size: .78rem; line-height: 1.35; }
+.overview-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.overview-chart-card { min-width: 0; padding: .85rem 1rem; border: 1px solid var(--overview-line); border-radius: .88rem; background: #161e1f; }
+.chart-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; margin-bottom: .55rem; }
+.chart-heading h2 { font-size: .92rem; letter-spacing: -.015em; }
+.chart-heading p { margin-top: .16rem; color: var(--overview-muted); font-size: .69rem; }
+.chart-mark { font-size: .66rem; line-height: 1; }
+.baseline-mark { color: #f9ca7c; }.robustness-mark { color: #ffaba3; }
+.insight-chart { display: grid; gap: .28rem; }
+.insight-chart-empty { color: var(--overview-muted); padding: .55rem 0; font-size: .76rem; }
+.insight-chart-row { display: grid; grid-template-columns: minmax(5.5rem, .78fr) minmax(2.5rem, 1.5fr) auto; align-items: center; gap: .5rem; width: 100%; min-width: 0; padding: .31rem .4rem; text-align: left; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: .42rem; }
+.insight-chart-row:hover, .insight-chart-row:focus-visible { background: #202d2d; border-color: #435552; outline: none; }
+.chart-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .74rem; }
+.chart-track { height: .45rem; overflow: hidden; border-radius: 1rem; background: #293535; }
+.chart-bar { display: block; width: var(--bar-width); height: 100%; border-radius: inherit; background: linear-gradient(90deg, #d9a951, #f9d38b); transition: width .45s ease; }
+.insight-chart[data-mode="robustness"] .chart-bar { background: linear-gradient(90deg, #d66e64, #ffaaa1); }
+.chart-value { min-width: 4.7rem; text-align: right; color: #dce6df; font-size: .7rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chart-value small { color: var(--overview-muted); font-size: .64rem; margin-left: .22rem; }
+.chart-value .chart-sample { color: #e7bf73; }
+.chart-sample-key { margin: -.55rem .15rem 0; color: var(--overview-muted); font-size: .68rem; }
+@media (prefers-reduced-motion: reduce) { .chart-bar { transition: none; } }
 .overview-breakdown { border: 1px solid var(--overview-line); border-radius: .9rem; background: #161e1f; padding: 0 .85rem; }
 .overview-breakdown > summary { padding: .76rem 0; color: #bdede4; font-size: .85rem; font-weight: 680; }
 .overview-breakdown[open] { padding-bottom: .85rem; }
 .overview-breakdown .overview-metrics { margin-bottom: .75rem; }
 .overview-actions { flex-wrap: wrap; justify-content: flex-end; }
 .overview-actions select { max-width: min(40vw, 16rem); text-overflow: ellipsis; }
-.overview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .65rem; }
+.overview-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65rem; }
 .overview-stat { min-width: 0; padding: .8rem 1rem; border-radius: .8rem; background: #172021; border: 1px solid var(--overview-line); display: grid; gap: .26rem; }
 button.overview-stat { color: var(--text); text-align: left; }
 button.overview-stat:hover, button.overview-stat[aria-pressed="true"] { border-color: var(--accent); background: #223431; }
@@ -110,6 +130,7 @@ button.overview-stat:hover, button.overview-stat[aria-pressed="true"] { border-c
 #export-feedback:empty { display: none; }
 @media (max-width: 960px) { .overview-lower { grid-template-columns: 1fr; } .matching-cases { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); } }
 @media (max-width: 635px) {
+  .overview-charts { grid-template-columns: 1fr; gap: .5rem; }
   .overview-heading, .feature-header { flex-wrap: wrap; }
   .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .overview-pair { gap: .35rem; }

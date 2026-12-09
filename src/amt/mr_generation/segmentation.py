@@ -268,10 +268,12 @@ class OneFormerMasks:
                 touched.append(other["instance_ref"])
                 area[:] = False
         removed = before - np.count_nonzero(mask)
-        if removed and (self.recovery is None or not target_before
-                        or np.count_nonzero(mask[y0:y1, x0:x1]) < 0.75 * target_before
-                        or removed > 0.25 * before):
-            raise MaskNeedsReview(f"Protecting neighboring annotations would remove too much of the mask: {', '.join(touched)}")
+        target_after = np.count_nonzero(mask[y0:y1, x0:x1])
+        if not target_before or target_after < max(1, 0.5 * target_before):
+            raise MaskNeedsReview(
+                "Protecting neighboring annotations left too little of the target mask"
+                + (f": {', '.join(touched)}" if touched else "")
+            )
         return int(removed)
 
     def match_target(self, image, target, result, crop):
@@ -302,6 +304,16 @@ class OneFormerMasks:
         iou, segment, mask_box = matches[0]
         mask = np.zeros((image.height, image.width), dtype=bool)
         mask[top:bottom, left:right] = segments == segment["id"]
+        # Expand object edges slightly to cover fringes and contact shadows,
+        # constrained to the target annotation and its immediate margin.
+        x0, y0, x1, y1 = target_box
+        target_w, target_h = x1 - x0, y1 - y0
+        expand = max(2, min(12, int(round(max(target_w, target_h) * 0.04))))
+        support = np.zeros_like(mask)
+        support[max(0, y0-expand):min(image.height, y1+expand),
+                max(0, x0-expand):min(image.width, x1+expand)] = True
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * expand + 1, 2 * expand + 1))
+        mask = cv2.dilate(mask.astype(np.uint8), kernel).astype(bool) & support
         clipped = self.protect_neighbors(image, target, mask)
         corroborated = iou < threshold
         if corroborated:
@@ -313,6 +325,7 @@ class OneFormerMasks:
                 raise MaskNeedsReview("Grounding DINO did not corroborate the lower-IoU mask")
         return mask, {"target_ref": target["instance_ref"], "target_box_iou": iou,
                       "mask_source": "oneformer_instance", "protected_pixels_removed": clipped,
+                      "target_edge_expansion_px": expand,
                       "instance_score": segment["score"], "segment_id": segment["id"],
                       "segmentation_crop_xyxy": crop, "independently_corroborated": corroborated}
 

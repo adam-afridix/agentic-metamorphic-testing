@@ -14,7 +14,7 @@
     <span class="brand-icon home-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
     <h1>Metamorph</h1>
     <p class="home-description">See where your detector struggles.</p>
-    <form id="upload-form" class="upload-form" aria-describedby="upload-help">
+    <form id="upload-form" class="upload-form">
       <label class="upload-tile" for="dataset-file">
         <span class="upload-symbol" aria-hidden="true">01</span>
         <span><strong>Choose your dataset</strong><small id="dataset-name">ZIP your test split · images/, labels/, data.yaml</small></span>
@@ -33,7 +33,6 @@
       <div class="upload-actions">
         <button id="upload-submit" class="primary" type="submit" disabled>Continue to run setup <span aria-hidden="true">→</span></button>
       </div>
-      <p id="upload-help" class="home-help">ZIP the dataset folder first. No application upload-size cap; available disk space and your connection determine upload capacity.</p>
     </form>
     <p id="upload-status" class="home-status" role="status"></p>
   </main>

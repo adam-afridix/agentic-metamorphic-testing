@@ -121,9 +121,24 @@ class FluxEditor:
             "torch_peak_reserved_vram_bytes": self.torch.cuda.max_memory_reserved(self.device),
         }
 
-    def edit(self, source: TestImage, mask_path: Path, prompt: str, output_path: Path) -> dict:
+    @staticmethod
+    def focused_prompt(prompt: str, operation: str | None, class_name: str | None) -> str:
+        if operation != "remove":
+            return prompt.strip()
+        target = (class_name or "object").strip()
+        return (
+            f"Remove only the {target} inside the white masked region. Fill the region with the background "
+            "that continues from immediately around it, matching the local ground, surface texture, color, "
+            "and lighting. Preserve every unmasked pixel and every nearby vehicle, object, road marking, "
+            "and shadow exactly as shown; do not alter, replace, move, or restyle any other object. "
+            f"Requested edit details: {prompt.strip()}"
+        )
+
+    def edit(self, source: TestImage, mask_path: Path, prompt: str, output_path: Path,
+             *, operation: str | None = None, class_name: str | None = None) -> dict:
         if not isinstance(prompt, str) or not prompt.strip():
             raise EditNeedsReview("The selected MR has no FLUX prompt")
+        prompt = self.focused_prompt(prompt, operation, class_name)
         with Image.open(source.image_path) as image_file, Image.open(mask_path) as mask_file:
             image, mask = image_file.convert("RGB"), mask_file.convert("L")
         if image.size != (source.width, source.height) or mask.size != image.size:

@@ -80,13 +80,11 @@ function stat(value, caption, tone, mode) {
 
 function renderMetrics(payload) {
   const objects = payload.cases.flatMap((record) => record.objects);
-  const missed = objects.filter((item) => !item.matched).length;
   const eligible = objects.filter((item) => item.eligible).length;
   const lost = objects.filter((item) => item.lost).length;
   const tested = format.format(payload.tested) + (payload.planned ? " / " + format.format(payload.planned) : "");
   byId("overview-metrics").replaceChildren(
     stat(tested, "Images tested", "accent"),
-    stat(objects.length ? format.format(missed) + " / " + format.format(objects.length) : "—", "Already missed", "amber", "baseline"),
     stat(eligible ? format.format(lost) + " / " + format.format(eligible) : "—", "Lost after edit", "negative", "robustness"),
     stat(format.format(payload.cases.filter((record) => state.mode === "baseline" ? record.sourceReady : record.followUpReady).length),
       state.mode === "baseline" ? "Export-ready originals" : "Export-ready edits"),
@@ -147,6 +145,74 @@ function renderInsights(payload) {
   for (const button of document.querySelectorAll("[data-mode]")) {
     button.setAttribute("aria-pressed", String(button.dataset.mode === state.mode));
   }
+}
+
+function renderRateChart(containerId, rows, mode, emptyText) {
+  const chart = byId(containerId);
+  chart.dataset.mode = mode;
+  if (!rows.length) {
+    chart.replaceChildren(node("p", "insight-chart-empty", emptyText));
+    return;
+  }
+  chart.replaceChildren(...rows.map((row) => {
+    const rate = row.total ? row.failures / row.total : 0;
+    const button = node("button", "insight-chart-row");
+    button.type = "button";
+    button.setAttribute("aria-label", `${title(row.label)}: ${row.failures} of ${row.total}, ${percent.format(rate)}${row.total < 5 ? ", limited sample" : ""}. Open matching results.`);
+    button.title = `${format.format(row.failures)} of ${format.format(row.total)} · ${percent.format(rate)}`
+      + (row.total < 5 ? " · Fewer than 5 examples" : "");
+    button.append(node("span", "chart-label", title(row.label)));
+    const track = node("span", "chart-track");
+    track.setAttribute("aria-hidden", "true");
+    const bar = node("i", "chart-bar");
+    bar.style.setProperty("--bar-width", `${rate * 100}%`);
+    track.append(bar);
+    button.append(track);
+    const value = node("span", "chart-value", `${format.format(row.failures)}/${format.format(row.total)}`);
+    value.append(node("small", "", percent.format(rate)));
+    if (row.total < 5) value.append(node("small", "chart-sample", "◇ n<5"));
+    button.append(value);
+    button.addEventListener("click", () => openChartFinding(mode, row));
+    return button;
+  }));
+}
+
+function chartRows(mode) {
+  const aggregate = new Map();
+  for (const record of state.payload.cases) {
+    if (mode === "robustness" && record.route === "horizontal_flip_fallback") continue;
+    for (const item of record.objects) {
+      if (mode === "robustness" && !item.eligible) continue;
+      const label = mode === "baseline" ? item.className : record.operation;
+      if (!aggregate.has(label)) aggregate.set(label, { label, failures: 0, total: 0 });
+      const row = aggregate.get(label);
+      row.total++;
+      if (mode === "baseline" ? !item.matched : item.lost) row.failures++;
+    }
+  }
+  return [...aggregate.values()]
+    .filter((row) => row.total > 0)
+    .sort((a, b) => b.failures - a.failures || (b.failures / b.total) - (a.failures / a.total)
+      || b.total - a.total || a.label.localeCompare(b.label))
+    .slice(0, 6);
+}
+
+function openChartFinding(mode, row) {
+  state.mode = mode;
+  state.size = "all";
+  byId("result-size").value = "all";
+  const groups = [...failureGroups(mode, "all").values()].filter((group) =>
+    mode === "baseline" ? group.className === row.label : group.column === row.label);
+  const group = groups.sort((a, b) => b.failures - a.failures || b.total - a.total)[0];
+  state.group = group?.key || null;
+  state.caseId = null;
+  render();
+  byId("featured-finding").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+}
+
+function renderCharts() {
+  renderRateChart("class-chart", chartRows("baseline"), "baseline", "Class results will appear after YOLO tests originals.");
+  renderRateChart("operation-chart", chartRows("robustness"), "robustness", "No selected edited pairs have been tested yet.");
 }
 
 function currentSelection(map, defaultGroup) {
@@ -397,6 +463,7 @@ function render() {
   renderRunPicker(state.payload);
   renderMetrics(state.payload);
   renderInsights(state.payload);
+  renderCharts();
   const any = state.payload.cases.length > 0;
   byId("overview-content").hidden = !any;
   const empty = byId("overview-empty");

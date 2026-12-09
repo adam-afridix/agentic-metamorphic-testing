@@ -50,6 +50,7 @@ const statuses = {
   error: ["Error", "negative"], ready: ["Ready", "positive"],
   accepted: ["Accepted", "positive"], approved: ["Approved", "positive"], selected: ["Selected", "positive"],
   edited: ["Edited", "positive"], executed: ["Executed", "positive"],
+  edit_failed: ["Edit failed", "negative"],
   satisfied: ["Satisfied", "positive"], potential_violation: ["Potential violation", "negative"],
   violated: ["Violated", "negative"], inconclusive: ["Inconclusive", "review"],
   needs_review: ["Unverified", "review"], unverified: ["Unverified", "review"],
@@ -247,15 +248,17 @@ function groupForRecord(key) {
 
 function appliedMrLabel(current) {
   const recovered = current.detector?.test_route === "recovered_mr" ? current.detector.evaluated_mr : null;
+  const fallback = current.detector?.test_route === "horizontal_flip_fallback";
   const edit = current.stages?.find(({ key, record }) =>
     ["code", "flux", "instruct"].includes(key) && ["executed", "edited"].includes(record.status));
-  if (!edit && !recovered) return current.detector?.test_route === "horizontal_flip_fallback" && current.followUp
-    ? "Code edit · Horizontal flip (fallback)" : "";
+  if (!edit && !recovered) return fallback && current.followUp
+    ? "Horizontal flip fallback · selected edit not tested" : "";
   const stage = recovered ? {code_image: "code", flux_masked_edit: "flux", instruct_edit: "instruct"}[recovered.type] : edit.key;
   const type = { code: "Code edit", flux: "FLUX Fill", instruct: "InstructPix2Pix" }[stage];
   const operation = recovered ? recovered.parameters.operation
     : edit.record.operation || edit.record.parameters?.operation || current.mr?.parameters?.operation;
-  return operation ? `${type} · ${operation[0].toUpperCase()}${operation.slice(1).replaceAll("_", " ")}` : type;
+  const label = operation ? `${type} · ${operation[0].toUpperCase()}${operation.slice(1).replaceAll("_", " ")}` : type;
+  return fallback ? `${label} · not tested` : label;
 }
 
 function renderPipelineSteps(current, live) {
@@ -683,10 +686,13 @@ function renderCase() {
   byId("view-fallback").setAttribute("aria-pressed", String(!showApplied));
   byId("follow-caption").textContent = followUpLabel;
   const note = byId("pair-note");
+  const selectedFailure = detector?.primary_test?.status === "edit_failed" ? detector.primary_test : null;
   note.textContent = showApplied
-    ? (pairStatus === "inconclusive" ? `YOLO inconclusive · ${pairDetector.reason}`
+    ? (selectedFailure ? `Selected edit failed validation: ${selectedFailure.reason}`
+      : pairStatus === "inconclusive" ? `YOLO inconclusive · ${pairDetector.reason}`
       : pairDetector?.reason || "No YOLO verdict was recorded for this edit.")
-    : canCompare ? `YOLO fallback · ${statuses[outcome]?.[0] || "Verdict pending"}` : "";
+    : canCompare ? `${selectedFailure ? `Selected edit failed validation: ${selectedFailure.reason}. ` : ""}`
+      + `Horizontal-flip fallback · ${statuses[outcome]?.[0] || "Verdict pending"}: ${detector?.reason || ""}` : "";
   note.hidden = !note.textContent;
   mask.parentElement.hidden = !current?.mask;
   boxes.parentElement.hidden = !pairDetector?.source_predictions && !pairDetector?.follow_up_predictions;
@@ -710,7 +716,9 @@ function renderCase() {
     mark.title = statuses[pairStatus][0];
   }
   const stopped = stoppingStage(current);
-  const reason = detector?.reason || current?.quality?.reason
+  const reason = selectedFailure
+    ? `Selected edit failed validation: ${selectedFailure.reason}. Horizontal-flip fallback result: ${detector?.reason || "not recorded"}`
+    : detector?.reason || current?.quality?.reason
     || stopped?.record.reason || stopped?.record.error;
   const routeLabel = fallback ? "Horizontal-flip fallback"
     : detector?.test_route === "recovered_mr" ? "Recovered edit" : "";
@@ -772,7 +780,11 @@ function renderDock() {
     const outcome = element("span", "badge");
     detectorBadge(outcome, outcomeStatus);
     if (detector?.test_route === "horizontal_flip_fallback") {
-      outcome.title = "Verdict for the horizontal-flip fallback";
+      const routeNote = `YOLO verdict is for the horizontal-flip fallback. The selected edit was not tested. ${detector.primary_test?.reason || ""}`.trim();
+      const label = outcome.querySelector("span");
+      if (label) label.textContent += " · flip";
+      outcome.title = routeNote;
+      outcome.setAttribute("aria-label", routeNote);
     }
     if (arrived) {
       row.dataset.tone = statuses[arrived]?.[1] || "neutral";
@@ -785,6 +797,9 @@ function renderDock() {
     title.append(element("strong", "", imageLabel));
     const mrLabel = appliedMrLabel(current);
     if (mrLabel) title.append(element("small", "result-mr", mrLabel));
+    if (detector?.primary_test?.status === "edit_failed") {
+      title.append(element("small", "result-mr result-edit-status", "Selected edit failed"));
+    }
     trigger.append(title, outcome, chevron);
     trigger.addEventListener("click", () => {
       if (id === selectedCase && expandedResult === id) {
