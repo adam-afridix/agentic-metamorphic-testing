@@ -1,0 +1,57 @@
+% Enter the measured values. Then set
+% \illustrativeresultsfalse in main.tex to switch to the results section heading.
+% Per-class example precision, recall and AP are proportions.
+\newcommand{\baselineclassrows}{%
+Pedestrian & \multicolumn{5}{l}{Unscored} \\
+People & \multicolumn{5}{l}{Unscored} \\
+Bicycle & 115 & 0.58 & 0.39 & 0.45 & 0.24 \\
+Car & 4,180 & 0.82 & 0.76 & 0.80 & 0.54 \\
+Van & \multicolumn{5}{l}{Unscored} \\
+Truck & 310 & 0.69 & 0.56 & 0.61 & 0.36 \\
+Tricycle & \multicolumn{5}{l}{Unscored} \\
+Awning-tricycle & \multicolumn{5}{l}{Unscored} \\
+Bus & 160 & 0.76 & 0.62 & 0.67 & 0.44 \\
+Motor & 460 & 0.66 & 0.51 & 0.56 & 0.32 \\}
+% Measured aggregate from run 20261206-142334Z-e2392aap.
+% Values are percentages. Precision, recall and F1 are micro averages.
+\newcommand{\baselineaggregate}{Five mapped classes & 40,820 & 4.71 & 2.71 & 62.13 & 8.52 & 14.99 \\}
+\newcommand{\baselinecounts}{3,479 true positives, 2,121 false positives and 37,341 false negatives}
+\newcommand{\baselinecpu}{2.17\,s for the first batch and 447.62\,s across all batches}
+
+
+% Projections for the 200-image metamorphic campaign.
+\newcommand{\projectionrows}{%
+Source images processed & 200 & 100\% \\
+Exhausted MR proposal retries & 60 & 30\% \\
+MRs selected & 140 & 70\% \\
+Selected cases stopped at mask review & 80 & 40\% \\
+FLUX follow-ups generated & 60 & 30\% \\
+Follow-ups that passed validation and reached YOLO & 20 & 10\% \\
+Follow-ups rejected at manipulation verification & 20 & 10\% \\
+Follow-ups pending review after an invalid verifier response & 20 & 10\% \\}
+\newcommand{\projectionruntime}{10\,h~11\,min~40\,s across 2,680 model calls, or about 3\,min~4\,s and 13.4 calls per source image}
+
+% Attempts, scored, unique violations, reward and minutes.
+\newcommand{\policyrows}{%
+Random & 100 & 68 & 12 & 12 & 43 \\
+Fixed order & 100 & 71 & 14 & 14 & 45 \\}
+
+% Scored cases, violations and rate by operation.
+\newcommand{\failurerows}{%
+Rotation & 28 & 6 & 21.4\% \\
+Brightness & 24 & 4 & 16.7\% \\
+Crop & 22 & 9 & 40.9\% \\
+Object insertion & 24 & 8 & 33.3\% \\
+Object replacement & 20 & 7 & 35.0\% \\
+Object removal & 25 & 6 & 24.0\% \\
+Local attribute change & 24 & 5 & 20.8\% \\}
+
+\newcommand{\runtimerows}{%
+Cold model setup & 31.0 s \\
+Warm candidate generation, median & 8.4 s \\
+Deterministic edit, median & 0.18 s \\
+Diffusion edit, median & 22.6 s \\
+Validation, median & 6.7 s \\
+Detector inference per pair, median & 0.31 s \\
+Peak host memory & 4.2 GiB \\
+Peak GPU memory & 5.4 GiB \\}

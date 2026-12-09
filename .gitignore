@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+/.runtime/
 venv/
 *.egg-info/
 .pytest_cache/
@@ -14,9 +15,35 @@ VisDrone2019-DET-test-dev/
 
 # Reference papers
 *.pdf
+!/docs/poster/FYPPoster-F26-216-Metamorph.pdf
 
 # Run outputs
 runs/
 outputs/
 .vscode/
 .idea/
+
+# Local/project-specific ignores (added for main2)
+models/
+visdrone-dataset*/
+*.safetensors
+*.bundle
+ollama.log
+.env
+
+# Local convenience files (kept local, not committed)
+Research Papers/
+Generaltxt Files/
+knowledge_base/
+predefinedmrsstatements.txt
+Todo.txt
+
+# Version the curated MR references while keeping other local knowledge files ignored.
+!knowledge_base/
+knowledge_base/*
+!knowledge_base/MRList.txt
+!knowledge_base/MR_GENERATION_KNOWLEDGE_BASE.md
+!knowledge_base/predefinedmrsstatements.txt
+!knowledge_base/fordocumentation.md
+!knowledge_base/groundboxes validation.txt
+!knowledge_base/mr_structure_based_upon_type.md

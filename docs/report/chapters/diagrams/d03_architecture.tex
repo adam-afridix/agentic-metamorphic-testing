@@ -1,0 +1,51 @@
+\begin{tikzpicture}[
+    layer/.style={draw, rounded corners=3pt, fill=gray!8},
+    lname/.style={font=\scriptsize\bfseries, align=center, text width=2.2cm},
+    comp/.style={draw, rounded corners=2pt, fill=white, align=center, font=\scriptsize, minimum height=0.95cm, inner sep=2pt},
+    vlink/.style={{Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}, semithick}
+]
+% Layer bands: y top, height 1.45
+\foreach \y/\name in {0/Interaction layer, -1.8/Orchestration layer, -3.6/Agent and analysis layer, -5.4/Execution layer, -7.2/Local model-service layer} {
+  \draw[layer] (0.15,\y) rectangle (14.85,\y-1.45);
+  \node[lname] at (1.4,\y-0.725) {\name};
+}
+
+% Interaction
+\node[comp, mmpart, text width=3.0cm] at (4.6,-0.725) {CLI scripts / web user interface};
+\node[comp, text width=3.0cm] at (8.3,-0.725) {Human review queue (UC-05)};
+\node[comp, mmpart, text width=3.0cm] at (12.4,-0.725) {Reports and model comparison (M10)};
+
+% Orchestration
+\node[comp, mmpart, text width=3.6cm] at (4.9,-2.525) {Ten-step campaign loop (M11)};
+\node[comp, text width=3.0cm] at (8.9,-2.525) {Test memory (I-MEM)};
+\node[comp, mmpart, text width=2.8cm] at (12.6,-2.525) {Campaign config: budget, policy, MUT list};
+
+% Agents
+\node[comp, mmpart, text width=2.3cm] at (3.9,-4.325) {Scene understanding (M4)};
+\node[comp, mmdone, text width=2.5cm] at (6.6,-4.325) {MR knowledge base, LLM + RAG (M5)};
+\node[comp, mmpart, text width=2.3cm] at (9.4,-4.325) {MR selector: bandit / random / fixed (M6)};
+\node[comp, mmpart, text width=2.6cm] at (12.6,-4.325) {Layered quality gate with repair (M8)};
+
+% Execution
+\node[comp, mmdone, text width=1.65cm] at (3.45,-6.125) {Dataset adapters (M1)};
+\node[comp, mmdone, text width=1.65cm] at (5.4,-6.125) {Transforms (M7)};
+\node[comp, mmpart, text width=1.75cm] at (7.4,-6.125) {Model registry and adapter (M2)};
+\node[comp, text width=1.65cm] at (9.45,-6.125) {Evaluator (M3)};
+\node[comp, mmdone, text width=1.65cm] at (11.45,-6.125) {Oracle and profile (M9)};
+\node[comp, text width=1.55cm] at (13.45,-6.125) {Fine-tune (M12)};
+
+% Model services
+\node[comp, mmpart, text width=3.5cm] at (4.6,-7.925) {Registered MUTs: YOLOv8n, Faster R-CNN, EF-DETR, custom detectors};
+\node[comp, mmdone, text width=1.9cm] at (7.8,-7.925) {Qwen LLM / VLM};
+\node[comp, text width=2.0cm] at (10.0,-7.925) {CLIP, open-vocab detector};
+\node[comp, text width=2.2cm] at (12.6,-7.925) {Region masks, diffusion editor};
+
+% Links between layers
+\foreach \y in {-1.45,-3.25,-5.05,-6.85} \draw[vlink] (7.5,\y) -- (7.5,\y-0.35);
+
+% Offline boundary
+\draw[dashed, thick, rounded corners=4pt] (0,0.2) rectangle (15,-8.85);
+\node[font=\tiny, fill=white, inner sep=1pt, anchor=south east] at (14.8,-8.95) {Offline boundary: no cloud API, no download at run time};
+
+\mmlegend{0.5}{-9.35}
+\end{tikzpicture}

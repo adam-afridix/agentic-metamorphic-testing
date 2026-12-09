@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101112">
+  <title>New Run · Metamorph</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/run-pages.js" defer></script>
+</head>
+<body data-page="new-run">
+  <header class="masthead">
+    <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Metamorph</span></a>
+    <span class="project">VisDrone <span aria-hidden="true">/</span> YOLOv8n</span>
+    <nav class="app-nav" aria-label="Workspace">
+      <a href="/workspace">Live Run</a><a href="/results">Results</a><a href="/new-run" id="new-tab" aria-current="page">New Run</a><a href="/history">Run History</a>
+    </nav>
+    <span id="connection" class="connection" role="status"><i></i><span>Connecting</span></span>
+  </header>
+  <main class="subpage">
+    <div class="page-heading"><h1>New Run</h1><a href="/history" class="secondary">Run history</a></div>
+    <p id="setup-message" class="page-message surface" role="status">Checking run controls…</p>
+    <div id="setup-content" class="setup-grid" hidden>
+      <form class="surface setup-card" id="launch">
+        <h2>Test setup</h2>
+        <label for="preset">Pipeline preset</label>
+        <select id="preset" name="preset" required></select>
+        <label for="limit">Image limit</label>
+        <input id="limit" name="limit" type="number" min="1" max="100" value="10" required>
+        <dl class="setup-config">
+          <div><dt>Configured dataset</dt><dd id="setup-dataset">—</dd></div>
+          <div><dt>Detector checkpoint</dt><dd id="setup-detector">—</dd></div>
+        </dl>
+        <h3>Pipeline steps</h3>
+        <ol id="setup-steps" class="setup-steps"></ol>
+        <p id="launch-error" role="alert"></p>
+        <div class="setup-actions"><button class="primary" id="start" type="submit" disabled>Start run</button></div>
+      </form>
+      <section class="surface setup-card readiness" aria-labelledby="readiness-title">
+        <div class="section-heading"><h2 id="readiness-title">Readiness</h2><button class="secondary" id="check-setup" type="button">Check again</button></div>
+        <div id="readiness" aria-live="polite"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

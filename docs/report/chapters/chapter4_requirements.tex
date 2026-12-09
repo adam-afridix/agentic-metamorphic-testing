@@ -1,0 +1,353 @@
+\chapter{Software Requirements}
+\label{ch:requirements}
+
+Requirements and acceptance criteria retain their approved identifiers. Tables describing planned or historical capabilities remain the scope baseline. Section~\ref{sec:current-traceability} records the current evidence and blocking conditions.
+
+The software requirements use the Mid-1 baseline and the FYP-1 implementation traceability update. The requirements are derived from the approved scope (Section~\ref{sec:scope}), the stakeholders in Table~\ref{tab:stakeholders}, the objectives O1--O11, and the success criteria in Section~\ref{sec:success}. Two kinds of use case are distinguished: \emph{domain} cases, which explain why UAV detectors need to be tested, and \emph{system} cases, which describe how a user operates Metamorph.
+
+Performance and validation thresholds are listed in Section~\ref{sec:success}.
+
+\section{User Interactions / Use Cases}
+\label{sec:user-interactions}
+
+\subsection*{Domain Use Cases (Why the Model Matters)}
+The detectors to be tested, first public models and later the ASCEND custom models, are used in UAV aerial surveillance. The cases below are the operational situations in which a missed or unstable detection is costly. They are not features of Metamorph; they are the situations that the metamorphic scenarios in Table~\ref{tab:mr-scenarios} are written to stress.
+
+\begin{itemize}
+    \item \textbf{Traffic-flow monitoring:} detecting and counting cars, vans, trucks and buses at interchanges so that congestion can be measured.
+    \item \textbf{Lane and parking enforcement:} identifying vehicles stopped in emergency lanes, bus lanes or no-parking zones.
+    \item \textbf{Micro-mobility and vulnerable road users:} detecting pedestrians, bicycles, motors, tricycles and awning-tricycles, which are small and often occluded from the air.
+    \item \textbf{Crowd and public-space monitoring:} estimating the presence and density of people at events or in public squares.
+\end{itemize}
+
+Search-and-rescue, agriculture, disaster mapping and autonomous-vehicle training also use aerial detection, but they are outside the committed evaluation of this FYP.
+
+\subsection*{System Use Cases (How Metamorph Is Used)}
+Table~\ref{tab:uc-list} lists the system use cases. The primary actor is the ML / computer-vision engineer who supplies one or more trained detectors and a dataset. The QA engineer and the researcher share most of the same interactions with a narrower goal (regression testing or method comparison). The ASCEND operator runs an already configured campaign on the collaborators' offline GPU systems, with their own data and models.
+
+\begin{table}[h]
+\centering
+\caption{System use cases}
+\label{tab:uc-list}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.4cm} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{ID} & \textbf{Use case} & \textbf{Primary actor} & \textbf{Goal} \\
+\midrule
+UC-01 & Register models and dataset & ML engineer & Register one or more MUTs with class maps, and a labelled image set \\
+UC-02 & Configure campaign & ML engineer & Set MRs, budget, validators and output paths \\
+UC-03 & Run baseline evaluation & ML / QA engineer & Obtain per-class precision, recall and mAP \\
+UC-04 & Run metamorphic campaign & ML / QA engineer & Generate, validate and execute follow-up tests \\
+UC-05 & Review generated outputs & ML / QA engineer & Accept or reject MRs and follow-up images \\
+UC-06 & View failure profile & ML engineer / researcher & Inspect violations by MR, class and condition \\
+UC-07 & Export report & All human actors & Produce a reproducible test report \\
+UC-08 & Compare selection strategies & Researcher & Compare bandit, random and fixed-order selection \\
+UC-09 & Fine-tune and re-test & ML engineer & Train on validated failures and re-evaluate \\
+UC-10 & Run offline on ASCEND systems & ASCEND operator & Execute a configured campaign on their air-gapped GPU systems \\
+UC-11 & Compare models & ML engineer / researcher & Run one campaign on several MUTs and compare failure profiles \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Use Case Diagram}
+\label{sec:uc-diagram}
+Figure~\ref{fig:usecase} shows the system use cases and the four human actors. The registered MUTs and the local model services are not drawn as actors, because they never start an interaction; they appear in the architecture (Figure~\ref{fig:architecture}) and deployment (Figure~\ref{fig:deployment}) diagrams.
+
+\begin{figure}[!htbp]
+\centering
+\resizebox{.94\textwidth}{!}{\input{chapters/diagrams/d01_usecase}}
+\caption{Use case diagram of Metamorph}
+\label{fig:usecase}
+\end{figure}
+
+Relations that are not drawn, to keep the diagram readable: UC-09 includes UC-03 and UC-04 after fine-tuning; UC-10 and UC-11 also include UC-03; the ML / CV engineer also views failure profiles (UC-06) and compares models (UC-11).
+
+\section{Detailed Use Cases}
+\label{sec:detailed-uc}
+The three use cases that define the primary scenario of the framework are specified below. The remaining use cases are summarised in Appendix~\ref{app:requirements}.
+
+\subsection*{UC-03 --- Run Baseline Evaluation}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{.23\textwidth}>{\raggedright\arraybackslash}p{.72\textwidth}@{}}
+\toprule
+\textbf{Field} & \textbf{Description} \\
+\midrule
+Actor & ML engineer or QA engineer \\
+Preconditions & At least one detection MUT, with a valid class map, and a dataset with a supported annotation adapter have been registered (UC-01). Ignored regions and unmapped classes have been filtered. \\
+Main flow & 1.~The actor selects the campaign and the evaluation split.
+2.~The system runs the MUT on every image with identical settings.
+3.~The system matches predictions to ground truth by IoU and class.
+4.~The system reports precision, recall, mAP@0.5 and mAP@0.5:0.95 for each class of the campaign ontology and overall, separately for each selected MUT.
+5.~The metrics are stored in the test memory and shown in the report view. \\
+Alternative / exception & If an image cannot be decoded, it is skipped and listed in the run log. If the MUT returns an empty prediction set, the image is scored as zero recall, not as a crash. \\
+Postcondition & A reproducible baseline metric table exists for the selected split. \\
+Related requirements & FR-M2-01, FR-M3-01, FR-M3-02 \\
+\bottomrule
+\end{longtable}
+
+\subsection*{UC-04 --- Run Metamorphic Campaign}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{.23\textwidth}>{\raggedright\arraybackslash}p{.72\textwidth}@{}}
+\toprule
+\textbf{Field} & \textbf{Description} \\
+\midrule
+Actor & ML engineer or QA engineer \\
+Preconditions & Baseline evaluation has been run or is available. At least one MR is registered. A test budget \(B\) is set. Local LLM/VLM and, for semantic MRs, an image editor are available, or the campaign is restricted to deterministic MRs. \\
+Main flow & 1.~The system takes the next source image that still has budget remaining.
+2.~It extracts scene context (M4).
+3.~It retrieves eligible MR candidates (M5).
+4.~It selects an MR and parameters (M6).
+5.~It generates the follow-up image and derives the expected ground truth (M7).
+6.~It records the modification (M11).
+7.~The quality gate accepts or rejects the follow-up (M8).
+8.~If accepted, the MUT is run on the source and follow-up images and the MR is checked (M9).
+9.~The verdict, reward and traces are stored, and the loop repeats until the budget is exhausted. \\
+Alternative / exception & A rejected follow-up is repaired and retried up to a configured limit, then discarded. If the generative editor is unavailable, the campaign falls back to deterministic MRs. A validator failure is recorded as Inconclusive, not as a model violation. \\
+Postcondition & Every executed case has a stored source, follow-up, MR, validation record and verdict. \\
+Related requirements & FR-M4-01 to FR-M9-04, FR-M11-01 \\
+\bottomrule
+\end{longtable}
+
+Figure~\ref{fig:ssd} gives the system sequence diagram of UC-04. The system is treated as a black box; its internal steps are shown in Figure~\ref{fig:sequence}.
+
+\begin{figure}[!htbp]
+\centering
+\input{chapters/diagrams/d02_ssd}
+\caption{System sequence diagram of UC-04, Run metamorphic campaign}
+\label{fig:ssd}
+\end{figure}
+
+\subsection*{UC-05 --- Review Generated Outputs}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{.23\textwidth}>{\raggedright\arraybackslash}p{.72\textwidth}@{}}
+\toprule
+\textbf{Field} & \textbf{Description} \\
+\midrule
+Actor & ML engineer or QA engineer \\
+Preconditions & At least one generated MR or follow-up image exists. \\
+Main flow & 1.~The actor opens the review queue (randomly selected cases, disagreements, or all flagged cases).
+2.~The system shows the source, the follow-up, the MR text, the gate scores and the MUT outputs.
+3.~The actor labels the MR as valid or invalid for the scene, and the follow-up as accept, reject or uncertain.
+4.~The labels are stored and used to compute gate agreement (SC3) and MR validity (SC1). \\
+Alternative / exception & Two reviewers may label the same case. Disagreements are kept for adjudication and are not silently overwritten. \\
+Postcondition & A human-labelled review set exists for calibrating and monitoring the quality gate. \\
+Related requirements & FR-M8-04, FR-M10-02 \\
+\bottomrule
+\end{longtable}
+
+\section{Functional Requirements}
+\label{sec:fr}
+Each functional requirement has a unique identifier of the form FR-M$n$-$k$, where \(n\) is the module in Section~\ref{sec:modules}. Priority uses MoSCoW: Must, Should, Could. Iteration 1 Must items are those needed for the live Mid-1 prototype.
+
+\subsection{Dataset and Ground-Truth Manager (M1)}
+\begin{itemize}
+    \item \textbf{FR-M1-01 (Must):} The system shall load images and annotation files through a dataset adapter, starting with VisDrone-DET, and convert boxes to the campaign's ground-truth schema.
+    \item \textbf{FR-M1-02 (Must):} The system shall exclude ignored regions (raw label 0) and the \emph{others} class (raw label 11) from training and evaluation.
+    \item \textbf{FR-M1-03 (Must):} The system shall store each source image with a stable identifier, split name, and ground-truth list (class, box).
+    \item \textbf{FR-M1-04 (Must, FYP-2):} The system shall accept ASCEND datasets through a dedicated dataset adapter and a campaign ontology that matches their class set, without changes to other modules.
+\end{itemize}
+
+\subsection{Model Adapter and Execution (M2)}
+\begin{itemize}
+    \item \textbf{FR-M2-01 (Must):} The adapter shall run a detection MUT on a source or follow-up image and return a list of predictions (class, box, confidence) in a common schema.
+    \item \textbf{FR-M2-02 (Must):} Source and follow-up images of the same pair shall be executed with identical inference settings (input size, confidence threshold, NMS, device).
+    \item \textbf{FR-M2-03 (Should):} The adapter interface shall declare the task type (detection, and stubs for segmentation, classification and tracking) so that a later adapter can be added without changing the oracle contract.
+    \item \textbf{FR-M2-04 (Must):} A failure of the MUT process shall be recorded as a run error, not as an MR violation.
+    \item \textbf{FR-M2-05 (Must):} The system shall keep a model registry in which each MUT has an identifier, format, weights digest, class-map file and inference settings. Several MUTs may be registered in one campaign.
+    \item \textbf{FR-M2-06 (Must):} A MUT whose classes cannot be mapped onto the campaign ontology shall be rejected at registration, not evaluated against the wrong labels.
+    \item \textbf{FR-M2-07 (Should, FYP-2):} The adapter shall support at least Ultralytics weights and one exchange format (ONNX or TorchScript), and a local inference-only wrapper for custom detectors that are not supplied as weights.
+\end{itemize}
+
+\subsection{Conventional Evaluation (M3)}
+\begin{itemize}
+    \item \textbf{FR-M3-01 (Must):} The system shall compute precision, recall, mAP@0.5 and mAP@0.5:0.95 for each class of the campaign ontology and overall, for each registered MUT.
+    \item \textbf{FR-M3-02 (Must):} The same evaluation code shall be used for every MUT, for the original and any fine-tuned version, so that results are comparable.
+    \item \textbf{FR-M3-03 (Should):} Results shall be breakable by object-size bin (small / medium / large) using the VisDrone area convention.
+\end{itemize}
+
+\subsection{Scene Understanding (M4)}
+\begin{itemize}
+    \item \textbf{FR-M4-01 (Should, Iteration 2):} The system shall produce a structured scene record for a source image (at least: lighting, weather or visibility, viewpoint or altitude cue, object-density band, and dominant object classes).
+    \item \textbf{FR-M4-02 (Should, Iteration 2):} The system shall produce a segmentation or region mask that marks editable areas (for example road and roadside) before a generative insert or remove edit.
+\end{itemize}
+
+\subsection{MR Knowledge Base and Generation (M5)}
+\begin{itemize}
+    \item \textbf{FR-M5-01 (Must):} Every MR shall be stored with: identifier, name, Given--When--Then text, preconditions, transformation type, parameters, expected output relation, ground-truth transformation rule, and tolerance.
+    \item \textbf{FR-M5-02 (Must):} A predefined set of geometric and photometric MRs shall be loadable (at least horizontal and vertical flip, rotation, shear, scale-and-pad, Gaussian blur, grayscale and brightness, each with a parameter space where it has a parameter).
+    \item \textbf{FR-M5-03 (Should, Iteration 1):} An offline LLM shall propose additional candidate MRs from the scene record and retrieved MR text, constrained by the schema in FR-M5-01.
+    \item \textbf{FR-M5-04 (Should, Iteration 1):} Retrieved candidates shall come from a local RAG index over the MR knowledge base.
+\end{itemize}
+
+\subsection{MR Selection (M6)}
+\begin{itemize}
+    \item \textbf{FR-M6-01 (Should, Iteration 1):} A contextual bandit shall select the next MR and, where applicable, its parameter, using the scene record and earlier rewards.
+    \item \textbf{FR-M6-02 (Must, Iteration 2):} The same campaign shall be runnable under random selection and under a fixed MR order, with the same budget \(B\).
+    \item \textbf{FR-M6-03 (Must):} The reward for a case shall be assigned only after validation: a discarded or inconclusive case shall not count as a successful violation.
+\end{itemize}
+
+\subsection{Transformation and Test-Case Generation (M7)}
+\begin{itemize}
+    \item \textbf{FR-M7-01 (Must):} Deterministic transforms shall generate a follow-up image and derive the follow-up ground truth automatically (for example, mirroring boxes on a horizontal flip).
+    \item \textbf{FR-M7-02 (Should, FYP-2):} Semantic transforms (insert, remove, weather) shall be produced by a local image editor using a mask and a prompt recorded with the case.
+    \item \textbf{FR-M7-03 (Must):} Each generated case shall store the source identifier, MR identifier, parameters, output path, and the derived or expected ground truth.
+\end{itemize}
+
+\subsection{Test-Case Validation (M8)}
+\begin{itemize}
+    \item \textbf{FR-M8-01 (Must, first version in Iteration 2):} The gate shall run cheap deterministic checks first (schema validity and, where a mask exists, region preservation).
+    \item \textbf{FR-M8-02 (Should):} The gate shall then score scenario alignment and manipulation verification, using CLIP or a local VLM, with an independent detector for insert edits.
+    \item \textbf{FR-M8-03 (Must):} A follow-up rejected by the gate shall never be treated as a model failure.
+    \item \textbf{FR-M8-04 (Must):} Gate decisions shall be stored so that they can be compared with human labels (UC-05).
+    \item \textbf{FR-M8-05 (Must, Iteration 1):} Every generated MR shall be checked for syntax, executability and frame condition before it enters the MR pool. A failing MR shall be returned to the LLM with its errors, at most three times, and stored as rejected with its errors if it still fails or a repair does not reduce the number of errors.
+\end{itemize}
+
+\subsection{Metamorphic Evaluation and Failure Profiling (M9)}
+\begin{itemize}
+    \item \textbf{FR-M9-01 (Must):} The oracle shall label each accepted case as Pass, Violation or Inconclusive using the MR's output relation and tolerance.
+    \item \textbf{FR-M9-02 (Must):} A violation record shall include the source, follow-up, MR, matched and unmatched detections, and the scores that justified the label.
+    \item \textbf{FR-M9-03 (Should):} The failure profile shall aggregate violations by MR, parameter, class and scene attribute.
+    \item \textbf{FR-M9-04 (Should, FYP-2):} When several MUTs are tested in one campaign, the failure profiles shall be reported side by side on the same follow-up cases (UC-11).
+\end{itemize}
+
+\subsection{Reporting, Orchestration and Fine-Tuning (M10--M12)}
+\begin{itemize}
+    \item \textbf{FR-M10-01 (Should):} The system shall produce a report that can be regenerated from the test memory without re-running the MUT.
+    \item \textbf{FR-M10-02 (Should):} The report shall separate conventional metrics, gate statistics, and metamorphic verdicts.
+    \item \textbf{FR-M11-01 (Must):} The orchestrator shall persist every campaign step (selection, generation, validation, execution, reward) with a campaign identifier.
+    \item \textbf{FR-M11-02 (Must):} All model and data paths used in a campaign shall be local. No cloud AI API shall be called.
+    \item \textbf{FR-M12-01 (Should, FYP-2):} For each MUT whose weights are available, validated violating follow-up cases, with derived ground truth, shall be exportable as a fine-tuning set that does not leak evaluation images from the same source.
+    \item \textbf{FR-M12-02 (Should, FYP-2):} After fine-tuning, UC-03 and UC-04 shall be re-run on the new weights and the two result sets compared.
+\end{itemize}
+
+\section{Non-Functional Requirements}
+\label{sec:nfr}
+
+\subsection{Reliability}
+\begin{itemize}
+    \item \textbf{NFR-R1:} A crash in the LLM, VLM, editor or MUT shall fail that case and leave the campaign resumable from the last stored step.
+    \item \textbf{NFR-R2:} Repeating a campaign with the same seed, weights, dataset split and settings shall reproduce the same baseline metrics (SC6).
+    \item \textbf{NFR-R3:} At least 90\% of selected MRs in the human-reviewed set shall be valid for the scene (SC1).
+\end{itemize}
+
+\subsection{Usability}
+\begin{itemize}
+    \item \textbf{NFR-U1:} A technically skilled Python user shall be able to start a deterministic campaign from a README with no more than the documented install and one configuration file.
+    \item \textbf{NFR-U2:} Every stored violation shall be inspectable as a pair of images plus the MR text, without reading source code.
+    \item \textbf{NFR-U3:} Reports shall use the class names of the campaign ontology (the ten VisDrone names during development), not only numeric identifiers.
+\end{itemize}
+
+\subsection{Performance}
+\begin{itemize}
+    \item \textbf{NFR-P1:} A deterministic campaign of 100 source images and the 8 predefined MRs, at every value of their parameter spaces, shall complete on the development GPU (GTX 1660 Super, 6\,GB) within 1 hour, excluding LLM calls.
+    \item \textbf{NFR-P2:} Generative editing and VLM checks shall be budgeted separately from deterministic MRs so that a Mid-1 demo does not depend on a slow editor.
+    \item \textbf{NFR-P3:} Models that do not fit in GPU memory together shall be loaded sequentially. Intermediate results shall be cached on disk.
+\end{itemize}
+
+\subsection{Security}
+\begin{itemize}
+    \item \textbf{NFR-S1:} Sponsor images, annotations, weights and logs shall not be uploaded to any external network service.
+    \item \textbf{NFR-S2:} Credentials, if any are later required for the ASCEND systems, shall not be stored in the repository.
+    \item \textbf{NFR-S3:} Generated images shall be labelled as synthetic in their metadata and shall not be published as real surveillance footage.
+    \item \textbf{NFR-S4:} ASCEND data, custom model weights and campaign outputs produced on their systems shall remain on those systems unless the collaborators approve an export.
+\end{itemize}
+
+\subsection{Other Quality Attributes}
+\begin{itemize}
+    \item \textbf{NFR-O1 (Offline / portability):} The framework shall run with local weights only, on both the development workstation and the ASCEND offline GPU systems, and shall be installable from an offline bundle with no network access (SC7).
+    \item \textbf{NFR-O4 (Extensibility):} Adding a new detector or a new dataset shall require only a registry entry, a class map and, if needed, an adapter class; no changes to M4--M9.
+    \item \textbf{NFR-O2 (Fairness):} Evaluation tables shall report per-class metrics so that pedestrians, cyclists and tricycle classes are not hidden in an average.
+    \item \textbf{NFR-O3 (Maintainability):} The MR schema and the prediction schema shall be versioned so that old campaigns remain readable.
+\end{itemize}
+
+\section{Acceptance Criteria}
+\label{sec:acceptance}
+Table~\ref{tab:acceptance} states an objective check for each important requirement group. These are the checks the panel and supervisor can apply; they are not claimed as already measured.
+
+\begin{table}[h]
+\centering
+\caption{Acceptance checks for important requirements}
+\label{tab:acceptance}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{2.4cm}}
+\toprule
+\textbf{Check} & \textbf{Objective test} & \textbf{Maps to} \\
+\midrule
+AC-1 Baseline & Per-class mAP table is produced from the repository for each registered MUT on its dataset split and matches a stored reference run. & FR-M3-01, SC6 \\
+\addlinespace
+AC-2 Derived GT & For a reviewed set of geometric MRs, the derived follow-up boxes match a manual transform of the source boxes. & FR-M7-01, SC6 \\
+\addlinespace
+AC-3 No false blame & A follow-up that the gate rejects never appears as a MUT violation in the failure profile. & FR-M8-03, SC3 \\
+\addlinespace
+AC-4 Oracle labels & Every accepted case has exactly one of \{Pass, Violation, Inconclusive\} and a stored evidence bundle. & FR-M9-01, SC4 \\
+\addlinespace
+AC-5 Selection comparison & Bandit, random and fixed-order runs exist with the same \(B\), and unique validated violations are reported for each. & FR-M6-02, SC4 \\
+\addlinespace
+AC-6 Gate agreement & Precision, recall and Cohen's kappa of the gate versus human labels are reported on the reviewed cases. & FR-M8-04, SC3 \\
+\addlinespace
+AC-7 Fine-tune split & No source image contributes follow-ups to both the fine-tuning set and the held-out evaluation set. & FR-M12-01, SC5 \\
+\addlinespace
+AC-8 Offline & A campaign completes with network access disabled, using only local weights, including on a GPU system at ASCEND. & FR-M11-02, SC7 \\
+\addlinespace
+AC-9 Multi-model & The same campaign runs on two or more registered MUTs, and an unmappable model is rejected at registration. & FR-M2-05, 06, SC8 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Requirements Traceability}
+\label{sec:traceability}
+Table~\ref{tab:trace} gives the Mid-1 traceability matrix: each requirement group is linked to its module, objective, success criterion, the repository code that implements it, and its test case. The full identifier list is repeated in Appendix~\ref{app:requirements}.
+
+\begin{table}[h]
+\centering
+\caption{Requirements traceability (opened at Mid-1)}
+\label{tab:trace}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.5cm} >{\raggedright\arraybackslash}p{1.35cm} >{\raggedright\arraybackslash}p{1.7cm} >{\raggedright\arraybackslash}p{1.7cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Requirement} & \textbf{Module} & \textbf{Objective} & \textbf{Success} & \textbf{Design / test} \\
+\midrule
+FR-M1-01 -- 03 & M1 & O1 & SC6 & \texttt{core/visdrone.py}; TC-M1-01, 02 \\
+FR-M2-01 -- 02 & M2 & O1 & SC6 & \texttt{core/detector.py}; TC-M2-01 \\
+FR-M3-01 -- 02 & M3 & O1 & SC6, AC-1 & Iteration 2; TC-M3-01 \\
+FR-M5-01 -- 02 & M5 & O2 & SC1 & \texttt{core/schemas.py}; TC-M5-01 \\
+FR-M5-03 -- 04 & M5 & O4 & SC1 & \texttt{generation/}, \texttt{rag/}; TC-M5-02, 03 \\
+FR-M6-01 & M6 & O5 & SC4, AC-5 & \texttt{bandit/}, \texttt{selection/}; TC-M6-01 \\
+FR-M6-02 -- 03 & M6 & O5 & SC4, AC-5 & Iteration 2 (fixed order, real reward) \\
+FR-M7-01, 03 & M7 & O3 & SC6, AC-2 & \texttt{core/transforms.py}; TC-M7-01 \\
+FR-M8-05 & M8 & O4 & SC1 & validator and fixer; TC-M5-02 \\
+FR-M9-01 -- 02 & M9 & O7 & SC4, AC-4 & \texttt{core/executor.py}; TC-M9-01 \\
+FR-M10-01 -- 02 & M10 & O8 & SC4 & \texttt{reporting/}; TC-15 \\
+FR-M11-01 -- 02 & M11 & O1--O8 & SC7, AC-8 & \texttt{selection/store.py}; TC-M11-01, 02 \\
+FR-M4-01 -- 02 & M4 & O4 & SC1 & Iteration 2 \\
+FR-M8-01 -- 04 & M8 & O6 & SC2, SC3 & Iteration 2 / FYP-2 \\
+FR-M12-01 -- 02 & M12 & O9 & SC5, AC-7 & FYP-2 \\
+FR-M1-04, UC-10 & M1, M11 & O10 & SC7 & FYP-2 Phase 5 \\
+FR-M2-05 -- 07 & M2 & O11 & SC8, AC-9 & Iteration 2 / 3; TC-M2-03, 04 \\
+FR-M9-04, UC-11 & M9, M10 & O11 & SC8 & FYP-2 \\
+NFR-S1, O1 & All & --- & SC7, AC-8 & Local Ollama only \\NFR-O2 & M3, M9 & --- & SC4 & Per-class reports \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Final implementation traceability}
+\label{sec:current-traceability}
+\small
+\begin{longtable}{@{}p{.19\textwidth}p{.20\textwidth}p{.53\textwidth}@{}}
+\toprule Requirements & Scope & Implementation and evidence \\ \midrule
+\endhead
+FR-M1-01--03 & FYP-1 & VisDrone source and annotation loading, geometry fixtures and class mapping (TC-M1-01/02, SC6). \\
+FR-M1-04, UC-10 & FYP-2 & Sponsor data adapter and offline access (SC7). \\
+FR-M2-01--07 & Both & Local reference-detector inference and mapped classes in FYP-1. Registry extension and additional adapters in FYP-2 (TC-M2-01/03/04, AC-9). \\
+FR-M3-01--03 & FYP-1 & Conventional VisDrone baseline and per-class support (TC-M3-01, AC-1). \\
+FR-M4-01--02 & FYP-1 & Structured scenes and target masks for context and edits. \\
+FR-M5-01--04 & FYP-1 & Reference retrieval, generation retries and operation-specific schema checks (TC-M5-01/02/03, SC1). \\
+FR-M6-01--03 & FYP-1 & Per-image CLI judge and separate equal-budget comparison of selection policies (TC-M6-01, AC-5). \\
+FR-M7-01--03 & Both & Deterministic edits, label geometry and diffusion routes. Broader verified operation coverage in FYP-2 (TC-M7-01, AC-2). \\
+FR-M8-01--05 & Both & Gate checks, annotation review and human agreement evaluation. Automated repair in FYP-2 (AC-3/6). \\
+FR-M9-01--04, UC-11 & Both & Pair outcomes and prediction evidence in FYP-1. Cross-model profiles in FYP-2 (TC-M9-01, AC-4/9, SC8). \\
+FR-M10-01--02 & FYP-1 & Workspace, JSONL evidence, HTML traces and experimental summaries (TC-15). \\
+FR-M11-01--02 & FYP-1 & SQLite attempt history and reusable saved stage artifacts (TC-M11-01/02). \\
+FR-M12-01--02 & FYP-2 & Source-grouped training and held-out evaluation (AC-7). \\
+\bottomrule
+\end{longtable}
+\normalsize
+
+Chapter~\ref{ch:testing} links regression and acceptance checks to the public reference workflow. Chapter~\ref{ch:experiments} defines the baseline, policy and human agreement evidence. The local loopback architecture, portable paths, validated input and stale-artifact checks support reproducibility, data handling and recovery. The runtime table records resource evidence. The offline deployment and multi-model acceptance cases follow the FYP-2 scope.

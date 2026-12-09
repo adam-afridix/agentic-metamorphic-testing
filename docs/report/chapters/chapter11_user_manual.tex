@@ -1,0 +1,18 @@
+\chapter{User Manual and System Setup}
+\label{ch:manual}
+\section{Environment and assets}
+Run from the repository root with Python 3.10 or later and the dependencies in \path{requirements.txt}. Follow the README for native or portable setup. The portable launcher targets x86-64 Linux or WSL2. Configure the local Ollama model tags, VisDrone test-dev image and annotation tree, relevant editor assets, and the detector checkpoint and class map in \path{config.yaml}.
+
+\section{Generate, validate and test a pair}
+\begin{verbatim}
+python main.py --help
+python main.py --select --execute-code --iteration 1 --limit 5
+python main.py --validate-all --test-detector --iteration 1 --limit 5
+python scripts/serve_ui.py
+\end{verbatim}
+Open \texttt{http://localhost:8765} to inspect workspace runs. Reuse the same iteration and output path for successive stages. Use \texttt{--segment --flux} for mask-based edits or \texttt{--instruct} for InstructPix2Pix with a compatible selected relation. Use \texttt{--propose-flux-boxes} to produce reviewable annotation proposals for validated FLUX edits.
+
+\section{Inspect results and troubleshoot}
+Saved records identify the source, selected relation, follow-up, validation status and detector outcome. The detector record includes both prediction sets. Stale and unresolved validation records block detector execution. A passing generative pair with unresolved labels can still produce an inconclusive verdict. Add \texttt{--show-model-io} to save the HTML trace and model-call records. SQLite attempt history is stored beside the output and is controlled by \texttt{mr\_generation.memory.enabled}.
+
+If an asset is missing, verify the dataset tree, model tags or checkpoint path. Rerun \texttt{--validate-all} for a stale pair. Inspect the trace for invalid responses and retries. Preserve the revision, configuration and companion files for a reproducible run.

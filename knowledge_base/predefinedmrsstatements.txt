@@ -1,0 +1,594 @@
+PREDEFINED METAMORPHIC RELATIONS FOR OBJECT DETECTION
+======================================================
+
+Purpose
+-------
+This file contains predefined metamorphic-relation statements extracted from
+the supplied research papers and narrowed to image-based object detection.
+These relations are candidates for the fixed MR knowledge base. They are not
+claims that every detector must satisfy under every parameter value.
+
+The model under test receives a source image and a follow-up image. The
+expected relation is checked against detection classes, confidence values,
+bounding boxes, visibility, and annotations where available.
+
+Detection output convention
+---------------------------
+A detection is represented as:
+
+    (class, confidence, x_min, y_min, x_max, y_max)
+
+For geometric transformations, the expected relation applies to the mapped
+bounding box. For appearance transformations, the expected relation normally
+preserves the class and the corresponding object instance, while allowing
+confidence and box coordinates to change within configured tolerances.
+
+General oracle rules
+--------------------
+1. Preserve the object class for every eligible, visible source object.
+2. Match source and follow-up detections one-to-one using class and IoU.
+3. Apply the exact geometric mapping to expected boxes when the image moves.
+4. Exclude objects clipped by a crop, rotation border, or severe deformation.
+5. Treat heavy occlusion, severe visibility loss, and unsupported detections
+   as review cases rather than automatic failures.
+6. Keep baseline misses separate; a source miss is not caused by the MR.
+7. A violated MR is a potential detector failure until human review confirms it.
+
+
+PART A - GENERAL IMAGE DETECTION RELATIONS
+==========================================
+
+MR-01: Horizontal Flip
+----------------------
+Statement:
+    Given a valid source image, when the image is mirrored from left to right,
+    then each eligible object's class should remain unchanged and its box
+    should be mirrored horizontally.
+
+Transformation:
+    x'_min = image_width - x_max
+    x'_max = image_width - x_min
+    y'_min = y_min
+    y'_max = y_max
+
+Expected relation:
+    Same eligible object classes and horizontally mapped boxes.
+
+Parameters:
+    None.
+
+Source:
+    Adaptive Metamorphic Testing paper.
+
+
+MR-02: Vertical Flip
+--------------------
+Statement:
+    Given a valid source image, when the image is flipped upside down, then
+    each eligible object's class should remain unchanged and its box should be
+    mirrored vertically.
+
+Transformation:
+    x'_min = x_min
+    x'_max = x_max
+    y'_min = image_height - y_max
+    y'_max = image_height - y_min
+
+Expected relation:
+    Same eligible object classes and vertically mapped boxes.
+
+Parameters:
+    None.
+
+Source:
+    Adaptive Metamorphic Testing paper.
+
+Applicability:
+    Valid as a robustness stress test, but the transformed image may be
+    outside the normal aerial-image distribution.
+
+
+MR-03: Rotation
+----------------
+Statement:
+    Given a valid source image, when the image is rotated by a configured
+    angle, then each eligible object's class should remain unchanged and its
+    expected box should follow the same rotation.
+
+Transformation:
+    Rotate the image around its configured center and map the four box corners
+    through the same rotation. Recompute the enclosing axis-aligned box.
+
+Expected relation:
+    Same eligible object classes and geometrically mapped boxes.
+
+Parameters from the Adaptive Metamorphic Testing paper:
+    -90 degrees through +90 degrees, step 5 degrees, excluding 0 degrees.
+
+Parameters used in the SAME paper:
+    -15 degrees through +15 degrees, step 3 degrees.
+
+Recommended detector-safe starting values:
+    -5, +5, -10, and +10 degrees.
+
+Exclusions:
+    Exclude objects clipped by the transformed image boundary or objects whose
+    visibility changes materially.
+
+
+MR-04: Shear
+-----------
+Statement:
+    Given a valid source image, when the image is sheared by a configured
+    angle, then each eligible object's class should remain unchanged and its
+    expected box should follow the same shear mapping.
+
+Transformation:
+    Apply the configured horizontal or vertical shear and transform all four
+    corners of each eligible source box.
+
+Expected relation:
+    Same eligible object classes and sheared, enclosing axis-aligned boxes.
+
+Parameters from the Adaptive Metamorphic Testing paper:
+    -45 degrees through +45 degrees, step 5 degrees, excluding 0 degrees.
+
+Recommended detector-safe starting values:
+    -5 and +5 degrees.
+
+Exclusions:
+    Exclude objects clipped by the image boundary or substantially distorted.
+
+
+MR-05: Crop
+-----------
+Statement:
+    Given a valid source image, when a crop is applied, then every object that
+    remains fully inside the crop should preserve its class and its box should
+    be translated into the cropped-image coordinates.
+
+Transformation:
+    Crop using a configured rectangle and subtract the crop origin from each
+    retained box coordinate.
+
+Expected relation:
+    Preserve only objects fully inside the crop; omit objects outside or
+    partially clipped by the crop.
+
+Parameters from the SAME paper:
+    Retention ratio 0.81 through 0.99, step 0.02.
+
+Recommended detector-safe starting values:
+    0.95 and 0.90 retention ratios.
+
+Exclusions:
+    Objects crossing the crop boundary are conditional and require review.
+
+
+MR-06: Stretch / Resize
+-----------------------
+Statement:
+    Given a valid source image, when the image is stretched or resized by a
+    configured factor, then each eligible object's class should remain
+    unchanged and its box should be scaled by the same factor.
+
+Transformation:
+    Scale x and y box coordinates according to the horizontal and vertical
+    image scaling factors. If the image is resized back to the source canvas,
+    map boxes back before comparison.
+
+Expected relation:
+    Same eligible classes and proportionally mapped boxes.
+
+Parameters from the SAME paper:
+    Stretching factor 0.81 through 0.99, step 0.02.
+
+Applicability:
+    Use only when the transformation preserves object visibility and does not
+    introduce an unrecorded crop or padding change.
+
+
+PART B - APPEARANCE DETECTION RELATIONS
+=======================================
+
+MR-07: Blur
+-----------
+Statement:
+    Given a valid source image, when a controlled blur is applied, then
+    eligible visible objects should retain their classes and corresponding
+    detections, subject to a confidence or visibility review threshold.
+
+Transformation:
+    Blur each pixel using the average or Gaussian neighborhood specified by
+    the MR configuration.
+
+Expected relation:
+    Object classes remain stable; box geometry is expected to remain near the
+    source box because the image dimensions and object positions are unchanged.
+
+Parameters:
+    The SAME paper uses Gaussian kernel sizes 3 through 21, odd values only.
+
+Recommended detector-safe starting values:
+    Kernel sizes 3 and 5.
+
+Exclusions:
+    Heavy blur that makes a small object visually unsupported is a review case.
+
+
+MR-08: Grayscale
+----------------
+Statement:
+    Given a valid color image, when it is converted to grayscale, then the
+    class and location of each eligible object should remain stable.
+
+Transformation:
+    Convert color channels to a single luminance or grayscale channel while
+    preserving image dimensions.
+
+Expected relation:
+    Same eligible object classes and approximately unchanged boxes.
+
+Applicability:
+    Useful for testing dependence on color information. Confidence changes are
+    allowed within the configured tolerance.
+
+
+MR-09: Color Inversion
+----------------------
+Statement:
+    Given a valid source image, when the image colors are inverted, then each
+    eligible object should retain its class and approximate location.
+
+Transformation:
+    Replace each color value with its inverse within the configured color
+    range.
+
+Expected relation:
+    Same eligible object classes and approximately unchanged boxes.
+
+Applicability:
+    This is a strong stress relation and may be distribution-shifting. Treat
+    failures as candidate findings and report the parameter explicitly.
+
+
+MR-10: Background Brightness Adjustment
+----------------------------------------
+Statement:
+    Given a source image with protected foreground objects, when the background
+    brightness is adjusted, then protected object classes and locations should
+    remain stable.
+
+Transformation:
+    Change brightness only in a declared background region or use a verified
+    image-wide brightness transform.
+
+Parameters from the SAME paper:
+    Brightness factor 1.1 through 3.1, step 0.2.
+
+Recommended detector-safe starting values:
+    1.1 and 1.3.
+
+Preconditions:
+    The background region must be known, or the image-wide transform must not
+    alter the object annotations.
+
+
+MR-11: Background Noise Addition
+---------------------------------
+Statement:
+    Given a source image with protected foreground objects, when controlled
+    Gaussian noise is added to the background, then protected object classes
+    and locations should remain stable.
+
+Transformation:
+    Add Gaussian noise using a declared scale and edit mask.
+
+Parameters from the SAME paper:
+    Noise scale 1.0 through 21.0, step 2.
+
+Recommended detector-safe starting values:
+    1.0 and 3.0.
+
+Preconditions:
+    The edit region must be recorded and protected object pixels must remain
+    unchanged when this relation is defined as background-only.
+
+
+MR-12: Background Blurring
+--------------------------
+Statement:
+    Given a source image with protected foreground objects, when controlled
+    blur is applied to the background, then protected object classes and
+    locations should remain stable.
+
+Transformation:
+    Apply Gaussian blur only within a declared background region.
+
+Parameters from the SAME paper:
+    Kernel sizes 3 through 21, odd values only.
+
+Recommended detector-safe starting values:
+    Kernel sizes 3 and 5.
+
+
+MR-13: Contrast / Exposure Change
+---------------------------------
+Statement:
+    Given a valid source image, when contrast or exposure is changed within a
+    controlled range, then eligible visible objects should retain their class
+    and corresponding location.
+
+Transformation:
+    Apply a deterministic contrast or exposure adjustment and record its exact
+    factor.
+
+Expected relation:
+    Same eligible classes and approximately unchanged boxes.
+
+Applicability:
+    This is included as a detector-relevant appearance relation. Strong
+    parameter values are conditional and should produce review outcomes when
+    visibility changes.
+
+
+MR-14: Additive Image Noise
+---------------------------
+Statement:
+    Given a valid source image, when controlled image-wide noise is added, then
+    eligible objects should retain their class and approximate location while
+    remaining visible.
+
+Transformation:
+    Add deterministic seeded noise with a recorded noise distribution and
+    scale.
+
+Expected relation:
+    Same eligible classes and approximately unchanged boxes.
+
+Exclusions:
+    Noise that materially hides an object is conditional and requires review.
+
+
+PART C - VISIBILITY AND ENVIRONMENT RELATIONS
+==============================================
+
+MR-15: Controlled Occlusion
+---------------------------
+Statement:
+    Given an annotation-backed target object, when a controlled region occludes
+    part of that object, then the detector may retain the class with a reduced
+    or changed box while the object remains sufficiently visible.
+
+Transformation:
+    Apply an occlusion mask to a declared portion of the selected object.
+
+Expected relation:
+    Partial occlusion: class should normally remain detectable.
+    Full occlusion: disappearance is allowed when explicitly configured.
+
+Preconditions:
+    The target object, occlusion mask, visible fraction, and affected region
+    must be recorded.
+
+Result handling:
+    Visibility-dependent changes are conditional rather than automatic
+    potential failures.
+
+
+MR-16: Shadow / Local Illumination Change
+-----------------------------------------
+Statement:
+    Given a source image and protected object annotations, when a controlled
+    shadow or local illumination change is applied, then eligible objects
+    outside materially hidden regions should preserve their class and box.
+
+Transformation:
+    Apply a deterministic shadow or illumination mask and record its region.
+
+Expected relation:
+    Unaffected objects remain stable. Affected objects are evaluated according
+    to their visible fraction and may require review.
+
+
+MR-17: Weather / Haze Change
+----------------------------
+Statement:
+    Given a source image, when controlled fog, haze, rain, snow, or dust is
+    introduced, then eligible objects that remain visibly supported should
+    preserve their class and approximate location.
+
+Transformation:
+    Apply a deterministic weather or haze operation with a recorded strength.
+
+Expected relation:
+    Same eligible classes and approximate boxes for sufficiently visible objects.
+
+Applicability:
+    Weather edits are synthetic approximations unless validated against real
+    data. Strong visibility changes require review.
+
+
+MR-18: Time-of-Day / Day-to-Night Change
+-----------------------------------------
+Statement:
+    Given a source image, when a controlled daylight-to-night or exposure
+    change is applied, then sufficiently visible eligible objects should retain
+    their classes and approximate locations.
+
+Transformation:
+    Apply a deterministic lighting or time-of-day edit and record its strength.
+
+Applicability:
+    This is an appearance stress relation. It is conditional because darkness
+    can legitimately make small objects undetectable.
+
+
+PART D - SEMANTIC/PREPARED OBJECT-DETECTION RELATIONS
+=====================================================
+
+These relations are detection-relevant but cannot be safely treated as simple
+automatic pixel transformations. They require a prepared image, declared edit
+region, corrected annotations, and human verification.
+
+MR-19: Object Insertion
+-----------------------
+Statement:
+    Given a source image and a valid edit region, when exactly one new object
+    of a selected class is inserted, then the follow-up should contain the new
+    class at the verified inserted location while protected source objects
+    remain unchanged.
+
+Examples from AutoMT:
+    Add a vehicle, pedestrian, cyclist, traffic light, traffic sign, school
+    bus, emergency vehicle, or road-work vehicle.
+
+Required evidence:
+    - prepared follow-up image;
+    - exactly one added annotation;
+    - verified inserted class and box;
+    - unchanged protected annotations;
+    - edit mask and human approval.
+
+
+MR-20: Object Removal
+---------------------
+Statement:
+    Given a source image and a selected annotated target, when exactly that
+    object is removed, then its detection may disappear while all protected
+    objects should preserve their classes and mapped boxes.
+
+Required evidence:
+    - prepared follow-up image;
+    - exactly one removed annotation;
+    - verified removal region;
+    - unchanged protected annotations;
+    - human approval.
+
+
+MR-21: Background Variation
+---------------------------
+Statement:
+    Given a source image with protected object annotations, when the background
+    is changed while protected objects remain unchanged, then protected object
+    classes and boxes should remain stable.
+
+Required evidence:
+    - prepared follow-up image;
+    - verified edit mask;
+    - unchanged object annotations;
+    - human review of the edited pixels.
+
+
+MR-22: Traffic-Sign or Traffic-Light Addition
+----------------------------------------------
+Statement:
+    Given a road scene, when a traffic sign or traffic light is added in a
+    valid scene location, then the detector should detect the new object if it
+    is sufficiently visible and should not change unrelated protected objects.
+
+Examples:
+    red light, green light, yellow light, stop sign, yield sign, speed-limit
+    sign, wrong-way sign, red-arrow signal, and regulatory signs.
+
+Required evidence:
+    Prepared image, new annotation, edit mask, and human verification.
+
+
+MR-23: Weather or Environmental Replacement
+--------------------------------------------
+Statement:
+    Given a road or aerial scene, when the environment is replaced with a
+    declared rain, snow, fog, dust-storm, wet-road, or nighttime condition,
+    then sufficiently visible object classes and locations should remain stable
+    while unrelated objects remain unchanged.
+
+Required evidence:
+    Prepared image, declared edit strength, unchanged-object checks, and human
+    review. This relation must not claim that synthetic weather is realistic
+    without validation.
+
+
+MR-24: Collision or Hazard Addition
+------------------------------------
+Statement:
+    Given a valid road scene, when a declared hazard or collision-related object
+    is added, then the inserted object should be detected if visible and the
+    expected behavior or detector response should be evaluated against the
+    verified annotation.
+
+Applicability:
+    This is a semantic prepared-edit relation from the AutoMT examples. It is
+    not a generic image invariant and requires human review.
+
+
+PART E - RELATION STATUS AND GENERATION RULES
+=============================================
+
+Status categories
+-----------------
+IMPLEMENTABLE:
+    Deterministic transformation and oracle logic can be defined directly.
+
+CONDITIONAL:
+    The relation is valid only when visibility, clipping, or parameter
+    preconditions hold.
+
+PREPARED_EDIT:
+    A reviewed image and corrected annotations are required before execution.
+
+REVIEW_ONLY:
+    The relation can generate a candidate finding but cannot establish a fault
+    without human inspection.
+
+Recommended initial implementation order
+-----------------------------------------
+1. flip_lr
+2. rotation
+3. crop
+4. resize/stretch
+5. blur
+6. brightness/contrast
+7. grayscale
+8. noise
+9. shear
+10. occlusion
+11. weather/haze
+12. insertion/removal/background prepared edits
+
+LLM usage rule
+--------------
+The LLM may select, parameterize, explain, or compose predefined relations.
+It must not directly approve an unvalidated transformation as a valid MR.
+The MR-01 through MR-24 labels identify entries in this catalog. Use them as
+source references when recording provenance. In the LLM response, `mr_id` is
+the candidate's position in the list as a string, starting at "1" and ending
+at the number of candidates requested in that response. The selector assigns the persistent MR
+ID after selection using the test image filename stem and iteration number.
+Every generated MR must provide its preconditions and expected output relation
+and pass deterministic schema and annotation validation before execution.
+
+
+PAPER SOURCES
+=============
+
+[1] Adaptive Metamorphic Testing with Contextual Bandits
+    Research Papers/adaptive_metamorphic_testing.pdf
+    Research Papers/Summary_of_Adaptive_Metamorphic_Testing_with_Contextual_Bandits.pdf
+
+[2] SAME: A Similarity Analysis Method for Evaluating Metamorphic Relations
+    Research Papers/main.pdf
+
+[3] AutoMT: A Multi-Agent LLM Framework for Automated Metamorphic Testing of
+    Autonomous Driving Systems
+    Research Papers/automt.pdf
+
+[4] AutoMT architecture and model/component handover
+    Research Papers/automtarch.pdf
+
+[5] Towards LLM-Based Assistance for Metamorphic Testing
+    Research Papers/towardsllmtestcase.pdf
+
+The papers use different domains and do not prove that every relation is valid
+for every object detector. The implementation must preserve the source paper,
+parameters, preconditions, exclusions, and validation status for each MR.

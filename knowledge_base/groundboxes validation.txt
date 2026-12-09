@@ -1,0 +1,51 @@
+BOUNDING-BOX PROPOSALS FOR FLUX-EDITED IMAGES
+==========================================
+
+Status
+------
+Run main.py with --propose-flux-boxes and the iteration number to propose boxes
+for saved FLUX edits that passed validation. Add --validate-all to update
+validation during the same run. The proposals go into .flux-box-proposals.jsonl.
+
+Purpose
+-------
+When FLUX edits an image, the edit mask tells the model where it may change
+pixels. It does not provide the final object's exact bounding box or verified
+ground-truth annotation. This future workflow records a way to propose and
+review boxes for FLUX-generated objects.
+
+Workflow
+--------
+1. Before editing, preserve the source image and annotations, FLUX edit mask,
+   requested object class, and intended placement region.
+2. Generate the edited image with FLUX and retain its prompt, mask, settings,
+   seed, and model/checkpoint version.
+3. Run the local Grounding DINO Base checkpoint on a padded crop of the edited
+   image with the MR's class query. Keep candidate boxes that overlap the edit
+   mask and record them in full-image coordinates.
+4. Review or correct the proposed class and box. For removal or replacement,
+   verify whether the original object is absent. Check the neighboring labels.
+5. Save approved labels and the proposal's detector_pair_sha256 in
+   .reviewed-follow-up.jsonl. The README documents the annotation fields.
+6. Run --test-detector to compare YOLO predictions against the approved labels.
+
+Important limitations
+---------------------
+- Detector and segmentation outputs are annotation proposals, not guaranteed
+  ground truth.
+- Small aerial objects, including VisDrone vehicles, may be difficult to
+  localize or segment reliably; manually review these cases.
+- Do not use the detector under test to create its own ground-truth labels.
+- Do not use OneFormer to segment an object that does not yet exist in the
+  source image. The post-edit proposal step operates on the generated image.
+- SAM 2 remains an optional future refinement for proposals whose boundaries
+  need extra review.
+
+References
+----------
+Grounding DINO official implementation:
+https://github.com/IDEA-Research/GroundingDINO
+
+SAM 2 official implementation:
+https://github.com/facebookresearch/sam2
+

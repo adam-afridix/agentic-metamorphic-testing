@@ -1,0 +1,192 @@
+\chapter{Testing and Early Validation}
+\label{ch:testing}
+
+The initial sections retain the Iteration~1 test record. The current suite, environment and outcomes appear in the final section of this chapter.
+
+This chapter gives the Mid-1 test plan, the automated tests in the repository and their results, the requirement-level test cases and their status, and the defects found so far. Results are stated only where a run exists.
+
+\section{Testing Strategy}
+Testing follows the same distinction as the success criteria: the \emph{framework} is tested separately from the \emph{models under test}.
+
+\begin{itemize}
+    \item \textbf{Framework tests} ask whether loaders, transforms, box mapping, the oracle, the MR validator, the bandit and the selector behave as specified. A failing framework test is a product defect.
+    \item \textbf{MUT evaluation} asks whether a registered detector (the reference YOLOv8n, Faster R-CNN, EF-DETR, or a custom model from ASCEND) violates an MR. A MUT violation is a finding about that model, not a framework defect.
+    \item \textbf{Portability tests} ask whether the same campaign runs on a second model, on a new dataset format, and on an offline GPU system without code changes.
+    \item \textbf{Human review} calibrates the automatic checks; it does not replace them.
+\end{itemize}
+
+A framework test must never depend on a specific MUT or on a running LLM. The fast tests therefore use stub detectors that return fixed boxes, a stub LLM client that returns scripted replies, and a hashing embedder in place of MiniLM. They stay valid when YOLOv8n is replaced or joined by other detectors. Tests that need real weights or data are marked \texttt{slow} and are skipped when those files are absent.
+
+\section{Test Levels and Techniques}
+\begin{table}[h]
+\centering
+\caption{Test levels and techniques}
+\label{tab:test-levels}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Level} & \textbf{Technique} & \textbf{Typical target} \\
+\midrule
+Unit & Example-based and parametrised assertions; stub detector and LLM & Parsing, box maps, IoU matching, validator rules, LinUCB updates \\
+\addlinespace
+Integration & Scripted LLM replies through the whole pipeline & Generate $\rightarrow$ validate $\rightarrow$ fix $\rightarrow$ deduplicate; loop $\rightarrow$ store $\rightarrow$ report \\
+\addlinespace
+System & Scripts on real data (\texttt{slow}) & Real YOLOv8n on VisDrone test-dev; all seed MRs end to end \\
+\addlinespace
+Portability & Same campaign, different MUT or dataset & Second detector, class map, offline install (Iteration~2, FYP-2) \\
+\addlinespace
+Acceptance & Checks AC-1 -- AC-9 & Baseline, derived boxes, offline, multi-model \\
+\addlinespace
+Human validation & Dual review of selected cases & MR validity and gate agreement (SC1, SC3) \\
+\addlinespace
+Experimental & Equal-budget comparison & Bandit vs random vs fixed; model vs model \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+No cloud API is used at any level (NFR-S1). The only network endpoint is the local Ollama server, and the one test that calls it is skipped when Ollama is not running.
+
+\section{Test Cases}
+\subsection*{Automated tests in the repository}
+The repository has 200 \texttt{pytest} tests in 21 files. Table~\ref{tab:repo-tests} groups them by component.
+
+\begin{table}[h]
+\centering
+\caption{Automated tests by component (\texttt{main} at \texttt{39923ad})}
+\label{tab:repo-tests}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.15cm} >{\raggedright\arraybackslash}p{4.2cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{0.9cm}}
+\toprule
+\textbf{ID} & \textbf{Files} & \textbf{What is checked} & \textbf{Tests} \\
+\midrule
+TC-01 & \path{test_visdrone} & xywh to xyxy, ignored and score-0 boxes dropped, malformed lines and unpaired files rejected & 6 \\
+TC-02 & \path{test_detector} & VisDrone ids on a real image; unmapped COCO classes dropped & 2 \\
+TC-03 & \path{test_schemas}, \path{test_knowledge}, \path{test_config} & MR schema rules, seed MRs all validated, duplicate ids rejected, paths rooted in the repository & 9 \\
+TC-04 & \path{test_transforms_executor} & Box maps follow the pixels for every geometric transform; one-to-one class-aware matching; pass and violation verdicts; out-of-frame boxes ignored & 15 \\
+TC-05 & \path{test_generator}, \path{test_prompts}, \path{test_llm_client} & JSON extraction, pipeline-owned fields, prompt ablations, retries, thinking blocks removed & 22 \\
+TC-06 & \path{test_validator_fixer} & Every seed MR passes; out-of-range and identity parameters, frame-condition and class rules; repair, stop and rejection & 24 \\
+TC-07 & \path{test_clustering} & Signature weights, symmetric similarity, clusters and representatives, duplicates & 10 \\
+TC-08 & \path{test_rag} & Documents for every fact and MR, ranking, kind filter, save and load & 9 \\
+TC-09 & \path{test_context} & Five features, size bins at detector resolution, border density, description & 13 \\
+TC-10 & \path{test_linucb} & Exploration bonus, disjoint update, learning per context, seeding, eligibility & 14 \\
+TC-11 & \path{test_param_reward} & UCB1 and Thompson parameter choice; simulator range, context dependence and seeded noise & 15 \\
+TC-12 & \path{test_selector} & Shortlist by UCB with RAG relevance; LLM choice used; fallbacks & 7 \\
+TC-13 & \path{test_selection_loop} & Bandit beats random, reproducibility, resume equals uninterrupted run, persistence, metrics, pool & 18 \\
+TC-14 & \path{test_pipeline_scripts}, \path{test_select_script} & Generation pipeline accepts, fixes, rejects and drops duplicates; scripts write their outputs & 5 \\
+TC-15 & \path{test_reporting}, \path{test_report_integration} & Event order, exceptions still produce a report, charts, image panels, trace equals executor verdict & 31 \\
+\midrule
+ & & \textbf{Total} & \textbf{200} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection*{Requirement-level test cases}
+Table~\ref{tab:tc-summary} lists the test cases for the requirements of Chapter~4 and the repository test that implements each one. Full steps are in Appendix~\ref{app:test-cases}.
+
+\begin{table}[h]
+\centering
+\caption{Requirement-level test cases and status}
+\label{tab:tc-summary}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.7cm} >{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{2.5cm}}
+\toprule
+\textbf{ID} & \textbf{Requirement} & \textbf{Intent} & \textbf{Status} \\
+\midrule
+TC-M1-01 & FR-M1-01, 02 & Drop ignored regions, \emph{others} and score-0 boxes & Pass (TC-01) \\
+TC-M1-02 & FR-M1-03 & Every image is paired with its annotation and has a stable id & Pass (TC-01) \\
+TC-M1-03 & FR-M1-04 & A second dataset adapter loads a fixture in another format & Planned (FYP-2) \\
+TC-M2-01 & FR-M2-01, 02 & Source and follow-up use the same detector and settings & Pass (TC-15) \\
+TC-M2-02 & FR-M2-04 & A failed MUT call is a run error, not a violation & Planned (Iter.~2) \\
+TC-M2-03 & FR-M2-06 & Unmappable classes are dropped by the class map & Written (TC-02, slow) \\
+TC-M2-04 & FR-M2-05, AC-9 & The same campaign runs on two registered MUTs & Planned (Iter.~3) \\
+TC-M3-01 & FR-M3-01, AC-1 & Metrics on a labelled fixture match a stored table & Planned (Iter.~2) \\
+TC-M5-01 & FR-M5-01, 02 & Every predefined MR passes the validator & Pass (TC-06) \\
+TC-M5-02 & FR-M5-03, FR-M8-05 & A broken generated MR is repaired, or rejected with its errors & Pass (TC-06, TC-14) \\
+TC-M5-03 & FR-M5-04 & RAG ranks the matching snippet first & Pass (TC-08) \\
+TC-M6-01 & FR-M6-01 & The bandit learns a context-dependent best MR and beats random & Pass (TC-10, TC-13) \\
+TC-M7-01 & FR-M7-01, AC-2 & Box maps of all geometric transforms follow the pixels & Pass (TC-04) \\
+TC-M9-01 & FR-M9-01, AC-4 & A detector that ignores the image violates the flip MR; an equivariant one passes & Pass (TC-04) \\
+TC-M11-01 & FR-M11-01 & Every step record holds the MR, parameters, context, reward and execution & Pass (TC-13) \\
+TC-M11-02 & NFR-R1 & A resumed run equals an uninterrupted run & Pass (TC-13) \\
+TC-M11-03 & NFR-O1, AC-8 & Install from the offline bundle and run with the network off & Planned (FYP-2) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Test Results}
+\begin{itemize}
+    \item \textbf{Fast suite, 15 October 2026, \texttt{main} at \texttt{39923ad}:} \texttt{python -m pytest} ran 200 tests in 69\,s: 193 passed, 7 skipped, 0 failed. Environment: Python 3.12.10, PyTorch 2.8.0 (CUDA 12.8), Ultralytics 8.4.170, sentence-transformers 3.4.1, FAISS 1.15.1, pytest 9.1.1.
+    \item \textbf{Skipped tests:} six need \texttt{yolov8n.pt} or the VisDrone test-dev folder (the two detector tests, the real-folder loader test, the real-image context test, all seed MRs on real YOLO, and the end-to-end \texttt{run\_select.py} test), and one needs a running Ollama server (the live Qwen round trip). They are run with \texttt{python -m pytest -m slow} on the development machine where the data, weights and Ollama are installed.
+    \item \textbf{Requirement-level cases (Table~\ref{tab:tc-summary}):} 12 of 17 pass, 1 is written and runs with the weights, and 4 are planned for later iterations.
+\end{itemize}
+
+\section{Acceptance Testing / Validation}
+For Mid-1 the acceptance set is AC-2 (box mapping of geometric MRs, TC-M7-01), AC-4 (one verdict per case, TC-M9-01) and the development-PC part of AC-8 (a campaign with only local models; Ollama is the only endpoint and it is local). AC-1 needs the conventional baseline of Iteration~2. AC-3, AC-5 and AC-6 need the image-level gate and the real reward. AC-7 needs the fine-tuning exporter. AC-9 needs Faster R-CNN and EF-DETR registered, and the ASCEND part of AC-8 needs access to their systems.
+
+\section{Edge and Failure Cases}
+These are the usual ways a metamorphic-testing framework blames a model for a tooling fault. Each is handled in the code and covered by a test, or planned:
+\begin{itemize}
+    \item \textbf{No source detections:} the case is \emph{not applicable}, never a violation (TC-04).
+    \item \textbf{Boxes pushed out of the frame} by rotation, shear or scaling: mapped boxes with less than half of their area inside the image are ignored (TC-04).
+    \item \textbf{Parameter values that change nothing or change the scene:} identity values (rotation 0, scale 1.0, brightness 1.0, kernel 1) and values outside the semantics-preserving bounds are rejected (TC-06).
+    \item \textbf{A parameter outside the MR's own parameter space} raises an error instead of running (TC-04).
+    \item \textbf{LLM failures:} connection errors and server errors are retried, client errors are not, unparsable replies are rejected, and a failed selection falls back to the bandit (TC-05, TC-12).
+    \item \textbf{A repair that makes the MR worse} stops the loop instead of looping until the limit (TC-06).
+    \item \textbf{No eligible MR for an image:} the step is skipped and counted, and the run continues (TC-13).
+    \item \textbf{An exception during a run} still produces a report with the traceback (TC-15).
+    \item \textbf{Very small objects}, where a one-pixel shift collapses IoU, and \textbf{models with different confidence calibration}: thresholds are recorded with every run and will be reported per model once several are registered.
+    \item \textbf{A MUT process crash} (TC-M2-02) and \textbf{a dependency that tries to download a file on an air-gapped system} (TC-M11-03) are planned.
+\end{itemize}
+
+\section{Defects and Corrective Actions}
+\begin{table}[h]
+\centering
+\caption{Defect register}
+\label{tab:defects}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.0cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{1.7cm} >{\raggedright\arraybackslash}p{3.0cm}}
+\toprule
+\textbf{ID} & \textbf{Description} & \textbf{Severity} & \textbf{Status / action} \\
+\midrule
+D-01 & \path{clustering/cluster.py} imports scikit-learn, but \path{requirements.txt} does not list it, so a clean install fails at clustering & Medium & Open: add scikit-learn to the requirements (Saim) \\
+\addlinespace
+D-02 & The COCO-trained YOLOv8n cannot detect van, tricycle or awning-tricycle, so MRs that target only those classes are never offered & High (design) & Open: VisDrone-trained YOLOv8n in Iteration~2 (Adam) \\
+\addlinespace
+D-03 & Only one detector and one dataset format are supported & Medium & Open: registry in Iteration~2, dataset adapter in FYP-2 \\
+\addlinespace
+D-04 & The validator rejects only exact identity values, so a generated MR may still include a near-identity value such as a 1° rotation & Low & Open: the pipeline report warns; a minimum-strength rule is planned (Saim) \\
+\addlinespace
+D-05 & MR thresholds are untuned, so violations on YOLOv8n are frequent and not yet comparable across MRs & Medium & Open: calibrate on a reviewed set in Iteration~2 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+A defect is a framework fault. A MUT violation is recorded in the run report and later in the failure profile, not here.
+
+\section{Iteration 1 Validation Status}
+\begin{itemize}
+    \item \textbf{Framework correctness:} 193 automated tests pass; the 7 data-dependent tests run where the data is installed.
+    \item \textbf{Workflow feasibility:} the full chain, from Qwen MR generation to real YOLOv8n execution and selection, runs offline on the development machine.
+    \item \textbf{Learning:} the bandit learns the simulated reward and beats random selection in TC-13; this shows the learning machinery works, not that it finds more real faults.
+    \item \textbf{Multi-model and target domain:} not yet tested. One MUT and one dataset have been used so far.
+    \item \textbf{Human agreement, real reward and fine-tuning:} protocols defined; experiments planned for Iteration~2 and FYP-2.
+\end{itemize}
+
+\section{Recorded Iteration 2 verification}
+On 3 December 2026, \texttt{python -m unittest discover -s tests -v} ran at \texttt{abae631} in an isolated Linux CPython 3.14.4 virtual environment. The suite ran 20 tests, passed 20, and reported zero failures, errors, skips or warnings. Dependencies used for this run were NumPy 2.5.5, Pillow 13.0.0, Pydantic 2.14.4, PyYAML 6.0.4 and headless OpenCV 5.1.0.95. The system interpreter lacked dependencies and the bundled Python failed to find its standard library on this checkout, so the current suite was verified outside the portable launcher.
+
+\begin{tabularx}{\textwidth}{p{.18\textwidth}Xp{.16\textwidth}}
+\toprule Area & Verified behavior & Tests passed \\
+\midrule
+Code edits & Geometry/box agreement, clipping, appearance invariance, invalid input and rerun & 6 \\
+FLUX & Missing shards, mask/crop guards, unmasked pixels and cache invalidation with doubles & 6 \\
+Instruct & Input checks, shape, review, checkpoint failure and CLI reuse with doubles & 4 \\
+Paths & Project-relative records and drive-independent mask key & 2 \\
+Scenario & Image ordering, contract, stale records and cache routing with doubles & 2 \\
+\bottomrule
+\end{tabularx}
+
+These results record the audit at \texttt{abae631}. The later source revision adds tests for layered validation, stale-pair prevention, annotation proposals, detector comparison, SQLite history and model traces. These tests exercise fixtures or doubles. Model-backed measurements are recorded separately in Chapter~\ref{ch:experiments}.
+
+\section{End-to-end acceptance checks}
+Use a fixed detector checkpoint and source manifest. The acceptance record identifies a deterministic pair with transformed labels, a passing pair with both detection lists and a reasoned verdict, an invalid or stale pair prevented from entering inference, and an unresolved diffusion example carrying its annotation review status. Replay preserves the selected relation and source and follow-up identities. A failed attempt remains attributable to its processing stage, revision and settings.

@@ -1,0 +1,50 @@
+\begin{tikzpicture}[
+    comp/.style={draw, rounded corners=2pt, fill=white, align=center, font=\scriptsize, minimum height=1.05cm, inner sep=2pt, text width=1.55cm},
+    stereo/.style={font=\tiny},
+    link/.style={semithick},
+    ilabel/.style={font=\tiny, fill=white, inner sep=1pt, align=center}
+]
+% Top row: agents
+\node[comp, mmpart] (m4) at (3.0,0)  {\textit{\guillemotleft comp\guillemotright}\\Scene understanding M4};
+\node[comp, mmdone] (m5) at (6.0,0)  {\textit{\guillemotleft comp\guillemotright}\\MR KB and generator M5};
+\node[comp, mmpart] (m6) at (9.0,0)  {\textit{\guillemotleft comp\guillemotright}\\MR selector M6};
+\node[comp, mmpart] (m8) at (12.0,0) {\textit{\guillemotleft comp\guillemotright}\\Quality gate M8};
+
+% Hub
+\node[draw, thick, rounded corners=3pt, mmpart, minimum width=14.2cm, minimum height=1.0cm, font=\scriptsize, align=center] (m11) at (7.5,-2.4)
+  {\textit{\guillemotleft comp\guillemotright}\ \textbf{Orchestrator and test memory M11} \quad (ten-step loop; persists every step as I-MEM)};
+
+% Bottom row: execution
+\node[comp, mmdone] (m1)  at (1.05,-4.9)  {Dataset adapters M1};
+\node[comp, mmdone] (m7)  at (2.95,-4.9)  {Transforms M7};
+\node[comp, mmpart] (m2)  at (4.85,-4.9)  {Model registry and adapter M2};
+\node[comp] (m3)  at (6.75,-4.9)  {Evaluator M3};
+\node[comp, mmdone] (m9)  at (8.65,-4.9)  {Oracle and profile M9};
+\node[comp, mmpart] (m10) at (10.55,-4.9) {Reporting M10};
+\node[comp] (m12) at (12.45,-4.9) {Fine-tune M12};
+\node[comp, dashed] (mut) at (14.2,-4.9) {MUTs\\(external)};
+
+% Top links
+\draw[link] (m4.south) -- node[ilabel] {SceneRecord} (m4.south |- m11.north);
+\draw[link] (m5.south) -- node[ilabel] {I-MR} (m5.south |- m11.north);
+\draw[link] (m6.south) -- node[ilabel] {I-MR,\\reward} (m6.south |- m11.north);
+\draw[link] (m8.south) -- node[ilabel] {validation} (m8.south |- m11.north);
+\draw[mmarr] (m4.east) -- node[ilabel, above] {scene} (m5.west);
+\draw[mmarr] (m5.east) -- node[ilabel, above] {candidates} (m6.west);
+
+% Bottom links
+\draw[link] (m1.north) -- node[ilabel] {source\\cases} (m1.north |- m11.south);
+\draw[link] (m7.north) -- node[ilabel] {I-MR,\\follow-up} (m7.north |- m11.south);
+\draw[link] (m2.north) -- node[ilabel] {I-REG,\\I-PRED} (m2.north |- m11.south);
+\draw[link] (m3.north) -- node[ilabel] {I-PRED} (m3.north |- m11.south);
+\draw[link] (m9.north) -- node[ilabel] {verdict} (m9.north |- m11.south);
+\draw[link] (m10.north) -- node[ilabel] {I-MEM\\read} (m10.north |- m11.south);
+\draw[link] (m12.north) -- node[ilabel] {I-MEM\\export} (m12.north |- m11.south);
+
+% Direct prediction flow and model access
+\draw[mmarr] (m2.south) -- ++(0,-0.45) -| node[ilabel, pos=0.25] {I-PRED} (m9.south);
+\draw[mmarr] (m2.south) ++(0.3,0) -- ++(0,-0.25) -| (m3.south);
+\draw[mmdash] (mut.south) -- ++(0,-0.75) -| node[ilabel, pos=0.2] {wrapped by format: ultralytics, ONNX, TorchScript, package} ($(m2.south)+(-0.3,0)$);
+
+\mmlegend{0.5}{-6.55}
+\end{tikzpicture}

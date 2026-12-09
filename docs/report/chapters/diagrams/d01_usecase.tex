@@ -1,0 +1,51 @@
+\begin{tikzpicture}[
+    uc/.style={draw, ellipse, align=center, font=\scriptsize, minimum width=3.4cm, minimum height=0.78cm, inner sep=1pt, text width=2.9cm,
+               execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000}},
+    assoc/.style={semithick},
+    actorlabel/.style={font=\scriptsize, align=center, text width=1.35cm}
+]
+% System boundary
+\draw[thick] (2.2,0.9) rectangle (12.4,-7.0);
+\node[font=\small\bfseries, anchor=north] at (7.3,0.85) {Metamorph};
+
+% Column A use cases
+\node[uc] (u01) at (4.8,0)     {UC-01 Register models and dataset};
+\node[uc] (u02) at (4.8,-1.05) {UC-02 Configure campaign};
+\node[uc] (u03) at (4.8,-2.1)  {UC-03 Run baseline evaluation};
+\node[uc] (u04) at (4.8,-3.15) {UC-04 Run metamorphic campaign};
+\node[uc] (u05) at (4.8,-4.2)  {UC-05 Review generated outputs};
+\node[uc] (u07) at (4.8,-5.25) {UC-07 Export report};
+\node[uc] (u09) at (4.8,-6.3)  {UC-09 Fine-tune and re-test};
+
+% Column B use cases
+\node[uc] (u06) at (9.8,-0.6)  {UC-06 View failure profile};
+\node[uc] (u08) at (9.8,-1.9)  {UC-08 Compare selection strategies};
+\node[uc] (u11) at (9.8,-3.3)  {UC-11 Compare models};
+\node[uc, text width=3.15cm] (u10) at (9.8,-5.4)  {UC-10 Run offline on\\ASCEND};
+
+% Actors
+\pic at (0.8,-1.8) {mmactor};
+\node[actorlabel, below] (aml) at (0.8,-2.0) {ML / CV engineer (primary)};
+\pic at (0.8,-5.0) {mmactor};
+\node[actorlabel, below] (aqa) at (0.8,-5.2) {QA engineer};
+\pic at (13.6,-2.0) {mmactor};
+\node[actorlabel, below] (are) at (13.6,-2.2) {Researcher};
+\pic at (13.6,-5.1) {mmactor};
+\node[actorlabel, below, text width=2.2cm] (aop) at (13.6,-5.3) {ASCEND operator};
+
+% Associations
+\coordinate (ml) at (1.2,-1.45);
+\coordinate (qa) at (1.2,-4.65);
+\coordinate (re) at (13.4,-1.65);
+\coordinate (op) at (13.4,-4.75);
+\foreach \u in {u01,u02,u03,u04,u05,u07,u09} \draw[assoc] (ml) -- (\u.west);
+\foreach \u in {u03,u04,u05,u07} \draw[assoc] (qa) -- (\u.west);
+\foreach \u in {u06,u08,u11} \draw[assoc] (re) -- (\u.east);
+\draw[assoc] (op) -- (u10.east);
+
+% Include / extend
+\draw[mmdash] (u04.south) -- node[mmlabel, right] {\guillemotleft include\guillemotright} (u05.north);
+\draw[mmdash] (u08.west) -- node[mmlabel, sloped, above] {\guillemotleft extend\guillemotright} (u04.north east);
+\draw[mmdash] (u11.west) -- node[mmlabel, above] {\guillemotleft include\guillemotright} (u04.east);
+\draw[mmdash] (u10.west) -- node[mmlabel, sloped, below] {\guillemotleft include\guillemotright} (u04.south east);
+\end{tikzpicture}

@@ -1,0 +1,5 @@
+\chapter*{Executive Summary}
+\addcontentsline{toc}{chapter}{Executive Summary}
+Metamorph evaluates whether an object detector behaves consistently after a controlled change to an image. FYP-1 uses public VisDrone-DET imagery and a reference YOLO detector. Iteration~1 established detector execution and a selection-policy prototype. Iteration~2 integrates scene analysis, structured MR generation, per-image selection, deterministic and diffusion edits, validation, annotation review and pair-level detector testing.
+
+Each attempt retains the selected relation, source and follow-up identities, stage decisions and, for scored pairs, both prediction sets and the verdict. The local workspace and HTML trace make the decisions and model calls inspectable. SQLite preserves previous attempts and retrieves relevant history for later generation and selection. The experimental chapter specifies the evaluation protocol for the detector baseline, equal-budget policy comparison, failure profiles and execution cost. The continuation plan covers additional detectors, verified generative repair, grouped fine-tuning and evaluation on the sponsor's offline systems.

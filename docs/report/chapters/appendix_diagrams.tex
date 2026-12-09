@@ -1,0 +1,28 @@
+\chapter{Additional Design Diagrams}
+\label{app:diagrams}
+
+All design diagrams are placed next to the text that explains them. Table~\ref{tab:diagram-index} lists where each one is found. The source of every diagram is a separate TikZ file in \texttt{chapters/diagrams/}, so it can be updated together with the design.
+
+\begin{table}[h]
+\centering
+\caption{Index of design diagrams}
+\label{tab:diagram-index}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{2.0cm}}
+\toprule
+\textbf{Diagram} & \textbf{What it shows} & \textbf{Figure} \\
+\midrule
+Use case diagram & Actors and UC-01 -- UC-11 & \ref{fig:usecase} \\
+System sequence diagram & UC-04 between the engineer and the system & \ref{fig:ssd} \\
+Layered architecture & Five layers and the model portfolio & \ref{fig:architecture} \\
+Component diagram & M1 -- M12 and the contracts used & \ref{fig:components} \\
+Class diagram & Domain concepts and multiplicities & \ref{fig:classes} \\
+Entity--relationship diagram & Test-memory records and keys & \ref{fig:er} \\
+Sequence diagram & One campaign step with repair and a loop over MUTs & \ref{fig:sequence} \\
+Activity diagram & Layered quality gate & \ref{fig:gate} \\
+State machine & Life cycle of a follow-up case & \ref{fig:state} \\
+Deployment diagram & Development PC and ASCEND offline GPU system & \ref{fig:deployment} \\
+Literature-to-design map & Base papers mapped to the stages & \ref{fig:lit-to-design} \\
+\bottomrule
+\end{tabularx}
+\end{table}

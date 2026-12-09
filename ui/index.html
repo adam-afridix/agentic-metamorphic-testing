@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101112">
+  <title>Live Run · Metamorph</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Metamorph</span></a>
+    <span class="project">VisDrone <span aria-hidden="true">/</span> YOLOv8n</span>
+    <nav class="app-nav" aria-label="Workspace">
+      <a href="/workspace" aria-current="page">Live Run</a><a href="/results" id="results-tab">Results</a><a href="/new-run" id="new-tab" hidden>New Run</a><a href="/history">Run History</a>
+    </nav>
+    <span id="connection" class="connection" role="status"><i></i><span>Connecting</span></span>
+  </header>
+  <main>
+    <div class="page-heading">
+      <h1>Live Run</h1>
+      <div class="run-actions">
+        <label class="sr-only" for="run">Run history</label>
+        <select id="run" disabled><option>Loading runs</option></select>
+        <button id="stop-run" class="danger-button" type="button" hidden>Stop run</button>
+        <a id="exit-run" class="secondary" href="/" title="Leave this page; a running pipeline will continue">Exit</a>
+        <a class="primary" id="new-run" href="/new-run" hidden><span aria-hidden="true">+</span> New run</a>
+      </div>
+    </div>
+    <div class="workspace">
+      <section class="testing-results surface" aria-labelledby="results-heading">
+        <div class="rail-header"><h2 id="results-heading">Model test results</h2></div>
+        <div id="result-cases" class="result-cases"><p class="muted">Recorded cases will appear here.</p></div>
+      </section>
+      <div class="center-column">
+        <section class="metrics" aria-label="Run summary">
+          <div class="surface metric metric-passed"><span>Passed YOLO</span><strong id="passed-count">—</strong></div>
+          <div class="surface metric metric-failed" title="Pairs flagged as potential violations"><span>Failed YOLO</span><strong id="failed-count">—</strong></div>
+          <div class="surface metric"><span>Total tested</span><strong id="tested-count">—</strong><small id="inconclusive-count" hidden></small></div>
+        </section>
+        <section class="pipeline" aria-labelledby="pipeline-heading">
+          <div class="pipeline-header">
+            <div><h2 id="pipeline-heading">Pipeline</h2><p id="pipeline-id">No image selected</p></div>
+            <span class="badge" id="pipeline-status">Waiting</span>
+          </div>
+          <div class="orbit" id="orbit">
+            <div class="orbit-grid" aria-hidden="true"></div>
+            <div id="active-link" class="active-link" aria-hidden="true" hidden></div>
+            <div id="hub" class="hub">
+              <div class="hub-stack"><div id="hub-image" class="hub-image"><i aria-hidden="true"></i></div></div>
+              <strong id="hub-title">Source image</strong>
+              <span id="hub-stage">Select a case to inspect</span>
+              <button id="swap-hub-image" class="hub-swap" type="button" aria-controls="hub-image" hidden>Show source</button>
+            </div>
+            <div id="nodes"></div>
+          </div>
+          <ol id="pipeline-steps" class="pipeline-steps" aria-label="Pipeline steps"></ol>
+          <footer class="pipeline-footer">
+            <span id="job-status"></span>
+            <a id="report" target="_blank" rel="noopener" hidden>Model I/O ↗</a>
+          </footer>
+        </section>
+        <section class="surface dock" aria-labelledby="history">
+          <div class="dock-header"><h2 id="history">Dataset flow</h2><button id="follow" class="secondary" type="button" hidden>Follow live</button></div>
+          <div id="cases" class="case-list"><p class="muted">Recorded cases will appear here.</p></div>
+        </section>
+      </div>
+      <aside class="results surface" aria-labelledby="journey-heading">
+        <div class="rail-header">
+          <h2 id="journey-heading">Image journey</h2><span id="iteration"></span>
+          <p id="recent-outcome" class="recent-outcome" role="status" hidden></p>
+        </div>
+        <section class="outputs" aria-labelledby="outputs-heading">
+          <h3 id="outputs-heading" class="sr-only">Step outputs</h3>
+          <div id="stages"><p class="muted">Select a case to inspect its outputs.</p></div>
+        </section>
+        <section id="verdict-card" class="surface verdict-card" aria-labelledby="verdict-heading">
+          <h3 id="verdict-heading">Final verdict</h3>
+          <dl>
+            <div><dt>Validation</dt><dd><span id="quality" class="badge">Not recorded</span></dd></div>
+            <div><dt>YOLO verdict</dt><dd><span id="detector" class="badge">Not tested</span></dd></div>
+          </dl>
+          <p id="verdict-reason" class="muted" hidden></p>
+        </section>
+      </aside>
+    </div>
+    <section class="evidence" id="case-evidence" aria-label="Image comparison" hidden>
+        <figure class="surface image-card">
+          <figcaption><span class="image-dot original-dot"></span>Original</figcaption>
+          <div class="image" id="original"><span>No source image selected</span></div>
+        </figure>
+        <div class="image-link" aria-hidden="true">↓</div>
+        <figure class="surface image-card">
+          <figcaption><span class="image-dot follow-dot"></span><span id="follow-caption">Follow-up</span></figcaption>
+          <div id="pair-choice" class="pair-choice" role="group" aria-label="Follow-up image" hidden>
+            <button id="view-selected-edit" type="button" aria-pressed="true">Applied edit</button>
+            <button id="view-fallback" type="button" aria-pressed="false">YOLO fallback</button>
+          </div>
+          <div class="follow-frame">
+            <div class="image" id="follow-up"><span>No follow-up recorded</span></div>
+            <span id="follow-verdict" class="detector-mark image-verdict" hidden></span>
+          </div>
+          <p id="pair-note" class="pair-note muted" hidden></p>
+          <div class="overlays">
+            <label hidden><input id="mask" type="checkbox"> Edit mask</label>
+            <label hidden><input id="boxes" type="checkbox" checked> <span class="prediction-label">YOLO predictions</span></label>
+            <label hidden><input id="misses" type="checkbox" checked> <span class="missed-label">Missed labels</span> / <span class="edit-failure-label">Lost after edit</span></label>
+          </div>
+        </figure>
+    </section>
+    <details class="surface log" id="log-panel" hidden><summary>Execution log</summary><pre id="log"></pre></details>
+  </main>
+  <dialog id="image-preview" class="image-preview" aria-labelledby="image-preview-title">
+    <header class="image-preview-header">
+      <h2 id="image-preview-title">Image preview</h2>
+      <form method="dialog"><button class="secondary" type="submit" autofocus>Close</button></form>
+    </header>
+    <div id="image-preview-content" class="image"></div>
+  </dialog>
+</body>
+</html>

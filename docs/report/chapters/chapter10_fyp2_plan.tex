@@ -1,0 +1,87 @@
+\chapter{FYP-2 Continuation Plan}
+\label{ch:fyp2}
+
+\section{FYP-1 foundation}
+FYP-1 establishes a reference-detector workflow on public VisDrone imagery. The system records the steps from candidate generation and follow-up construction through validation and detector verdict. The evaluation protocol covers the conventional baseline, policy yield, human agreement and execution cost. Source grouping and pinned manifests support comparisons in the next phase.
+
+\section{Remaining FYP-2 scope}
+\begin{itemize}
+    \item Extend generative testing with repair, verified labels and broader operation coverage.
+    \item Integrate Faster R-CNN and EF-DETR and compare public detectors on a common VisDrone campaign.
+    \item Build source-grouped training and held-out comparison sets from validated detector failures.
+    \item Adapt the dataset loader, class ontology and relations for ASCEND once the data is available.
+    \item Evaluate sponsor detectors and demonstrate the system on the sponsor's offline GPU environment.
+\end{itemize}
+
+\section{Remaining iterations}
+\begin{table}[!htbp]
+\centering
+\caption{FYP-2 milestones and expected evidence}
+\label{tab:remaining}
+\begin{tabularx}{\textwidth}{p{.23\textwidth}X}
+\toprule Iteration & Expected evidence \\
+\midrule
+Iteration 3 / FYP-2 Mid & Generative repair results, public detector comparison and grouped fine-tuning export. \\
+Iteration 4 / FYP-2 Final & Sponsor-domain evaluation, cross-model profiles, held-out fine-tuning comparison and offline deployment. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Testing and Validation Plan}
+\begin{itemize}
+    \item AC-3 and AC-6: rejected images never become Violations; agreement (Cohen's kappa) with human labels.
+    \item AC-5: unique validated violations per 100 executions for bandit, random and fixed-order selection.
+    \item AC-7: leakage test on the fine-tuning manifest.
+    \item AC-9: the same campaign on two or more models; unmappable models rejected.
+    \item SC1 and SC2: MR validity and gate pass rate on the agreed evaluation set.
+    \item SC5: mAP on held-out follow-ups and on the original split, before and after fine-tuning, per white-box model.
+    \item SC7: offline install and run on a GPU system at ASCEND with the network disabled.
+    \item SC8: side-by-side failure profiles of the public and custom detectors, with thresholds reported.
+\end{itemize}
+
+\section{Deployment Plan}
+ASCEND assigned the team a lab on 13 November 2026 for FYP-2 work (Table~\ref{tab:tracking-continuation}). The deployment plan targets the sponsor's offline GPU systems and uses a self-contained installation bundle. Figure~\ref{fig:deployment} shows the development and target environments and the planned transfer.
+
+\begin{figure}[!htbp]
+\centering
+\input{chapters/diagrams/d10_deployment}
+\caption{Deployment diagram: development workstation and ASCEND offline GPU system}
+\label{fig:deployment}
+\end{figure}
+\begin{enumerate}
+    \item \textbf{Offline bundle:} a pinned Python environment (wheel files for all dependencies, including a PyTorch build that matches their CUDA driver), the framework source, and a weights folder with SHA-256 hashes for the reference and support models (YOLOv8n, Qwen, CLIP, the image editor).
+    \item \textbf{Transfer:} the bundle is moved to their systems by the approved method (for example removable media), and the hashes are checked after transfer.
+    \item \textbf{Configuration:} registry entries and class maps for their custom detectors, their dataset adapter and ontology, and device settings for their GPUs. Their weights and data are never copied to the team's machines.
+    \item \textbf{Rehearsal:} the full install is rehearsed first on the development PC with the network unplugged (AC-8).
+    \item \textbf{Run on their systems:} a deterministic campaign first, then the full campaign, operated by the team together with an operator at ASCEND (UC-10).
+    \item \textbf{Handover:} a README, a configuration guide for adding further models and datasets, licence and provenance notes, and instructions for reading a campaign folder.
+\end{enumerate}
+At the start of FYP-2 lab work, the team will record the GPU model, memory, operating system, CUDA version and container policy. The offline bundle will include a PyTorch build that matches the lab configuration.
+
+\section{Tentative Timeline}
+\begin{table}[h]
+\centering
+\caption{Tentative remaining timeline}
+\label{tab:timeline}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.8cm} >{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Window} & \textbf{Iteration} & \textbf{Exit evidence} \\
+\midrule
+FYP-2 weeks 1--8 & Iteration 3 & Generative loop; repair statistics; second detector compared; fine-tune dataset \\
+FYP-2 weeks 9--16 & Iteration 4 & ASCEND run on their GPU systems; SC5, SC7, SC8; final report \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Week numbers follow the FYP-2 semester calendar, with Mid-2 in week 8 and Final-2 at the end of week 16. The plan schedules the sponsor-domain evaluation for FYP-2 weeks 9--16, subject to dataset access and the data-handling conditions in Section~\ref{sec:risks}.
+
+\section{Expected Final Deliverables}
+\begin{itemize}
+    \item A deployable offline framework, installed and run on the ASCEND GPU systems, that runs UC-03, UC-04, UC-05, UC-07, UC-09 and UC-11.
+    \item A model registry with the reference YOLOv8n, Faster R-CNN, EF-DETR, and the ASCEND custom detectors.
+    \item A documented MR knowledge base for the development domain and the target domain, and the three selection policies.
+    \item A measured evaluation: MR validity, gate agreement, fault finding under an equal budget, cross-model failure profiles, and fine-tuning mAP change.
+    \item Source, offline install bundle, licence and provenance notes, and this report at its approved version.
+    \item Each member able to defend the modules in Table~\ref{tab:ownership}.
+\end{itemize}

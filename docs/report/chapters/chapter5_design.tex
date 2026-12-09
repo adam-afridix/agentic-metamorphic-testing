@@ -1,0 +1,324 @@
+\chapter{System Design}
+\label{ch:design}
+
+The diagrams in the original design sections describe the approved system and its Iteration~1 snapshot. Figure~\ref{fig:current-flow} shows the current executable boundary. Proposed detector and reward interfaces remain part of the approved design.
+
+This chapter records the design baseline for Mid-1: the layered architecture, the components and their contracts, the design decisions, the domain and data design, and the behaviour of one campaign step, the quality gate and a follow-up case. Each part is given as a diagram and as text.
+
+\section{System Architecture}
+\label{sec:architecture}
+Metamorph is a local, offline testing system organised as a closed loop. A user supplies a trained vision model and a labelled dataset. The system understands each source image, retrieves and selects a metamorphic relation, generates a follow-up test case, validates that case, executes the model, stores the verdict, and uses the stored feedback to choose the next test. In FYP-2 the same stored failures become fine-tuning data.
+
+The architecture has five layers, shown in Figure~\ref{fig:architecture}. The figure separates what the repository already implements from what is still design: the dataset loader, transforms, MR oracle, MR knowledge base with LLM generation and RAG, and the local Qwen service are done; the detector adapter, scene context, bandit selector (simulated reward), MR-level validation, selection loop, run reports and CLI scripts are done in part; the evaluator, test memory, review queue, CLIP checks, editor and fine-tuning are planned.
+
+\begin{figure}[!htbp]
+\centering
+\input{chapters/diagrams/d03_architecture}
+\caption{Layered architecture of Metamorph. Shading shows the status of each part on 15 October 2026, taken from Table~\ref{tab:progress}.}
+\label{fig:architecture}
+\end{figure}
+
+\begin{enumerate}
+    \item \textbf{Interaction layer:} a command-line entry point for Mid-1, later a thin reporting front end (M10). The user uploads weights, a dataset path, a campaign configuration and a budget.
+    \item \textbf{Orchestration layer:} the ten-step loop and the test memory (M11). This layer is the only place that advances campaign state.
+    \item \textbf{Agent and analysis layer:} scene understanding (M4), MR generation and retrieval (M5), contextual-bandit selection (M6), and the quality gate (M8).
+    \item \textbf{Execution layer:} deterministic and generative transforms (M7), the task-aware model adapter (M2), conventional evaluation (M3), and the detection-level oracle (M9).
+    \item \textbf{Local model-service layer:} the registered MUTs (the reference YOLOv8n, Faster R-CNN, EF-DETR and ASCEND custom detectors), a local Qwen LLM/VLM, CLIP, an optional open-vocabulary detector, OneFormer or an equivalent region model, and a local diffusion editor. None of these services is reached over the public internet.
+\end{enumerate}
+
+Data flow, as presented at the re-defence, is:
+
+\textit{Context \(\rightarrow\) select MR \(\rightarrow\) generate \(\rightarrow\) validate \(\rightarrow\) test \(\rightarrow\) learn.}
+
+Inputs are VisDrone still images during development and ASCEND images in the target domain. Context extraction uses a VLM description and, when available, a region mask. MR retrieval uses a clustered knowledge base and RAG. Adaptive selection chooses an MR and a configuration. Generation produces the follow-up. The quality gate applies semantic, manipulation and logical checks. Model evaluation compares source and follow-up predictions. Feedback updates rewards and memory, then the loop repeats.
+
+The architecture is \emph{task-aware} and \emph{model-agnostic} at the adapter and oracle: no agent contains YOLO-specific code, so any detector that can be wrapped to return class, box and confidence can be tested. It is \emph{dataset-agnostic} at the dataset adapter and class ontology, which is what allows the move from VisDrone to the ASCEND datasets. Detection is the only task implemented and evaluated in this FYP.
+
+\section{Architectural Components}
+\label{sec:components}
+The twelve modules of Section~\ref{sec:modules} map onto the layers as follows.
+
+\begin{table}[h]
+\centering
+\caption{Components, layer and primary owner}
+\label{tab:components}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.2cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{ID} & \textbf{Component} & \textbf{Layer} & \textbf{Responsibility} \\
+\midrule
+M1 & Dataset and ground-truth manager & Execution & Dataset adapters; load, filter, map and identify source cases \\
+M2 & Model registry and adapter & Execution & Register several MUTs; run each behind a common prediction schema \\
+M3 & Conventional evaluator & Execution & Precision, recall, mAP \\
+M4 & Scene understanding & Agent & Structured scene record and editable-region mask \\
+M5 & MR knowledge base and generator & Agent & Schema, predefined MRs, LLM + RAG candidates \\
+M6 & MR selector & Agent & Contextual bandit, random and fixed-order policies \\
+M7 & Transformation engine & Execution & Deterministic transforms and generative edits \\
+M8 & Quality gate & Agent & Layered validation and repair requests \\
+M9 & Oracle and failure profiler & Execution & Pass / Violation / Inconclusive and aggregates \\
+M10 & Reporting & Interaction & Human-readable reports and review queue \\
+M11 & Orchestrator and test memory & Orchestration & Ten-step loop, persistence, rewards \\
+M12 & Fine-tune and re-evaluate & Execution & Export failures, train, compare \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Two supporting services are not numbered as product modules but are part of the design:
+\begin{itemize}
+    \item \textbf{Local inference runtime:} loads one heavy model at a time (MUT, VLM, editor) onto the GPU or CPU, as required by the 6\,GB development GPU.
+    \item \textbf{Human-review service:} a queue of cases for UC-05. It is the calibration source for the gate, not a replacement for it.
+\end{itemize}
+
+\section{Interfaces and Dependencies}
+\label{sec:interfaces}
+Components communicate through four versioned contracts. Changing a contract is a recorded design change (Section~\ref{sec:adr}). Figure~\ref{fig:components} shows which component uses which contract. Every component talks to the orchestrator and the test memory rather than calling other components directly, except for the scene-to-generator-to-selector chain and the flow of predictions from the adapter to the evaluator and the oracle.
+
+\begin{figure}[!htbp]
+\centering
+\input{chapters/diagrams/d04_components}
+\caption{Component diagram with the contracts used on each connection; shading shows Iteration~1 status as in Figure~\ref{fig:architecture}}
+\label{fig:components}
+\end{figure}
+
+\subsection*{I-PRED --- Prediction schema}
+Used by M2, M3 and M9. One image produces a list of
+{\raggedright\texttt{\{box: (x1, y1, x2, y2), cls, conf\}}.\par}
+This is the \texttt{Detection} model in \texttt{core/schemas.py}; \texttt{cls} is a campaign (VisDrone) class id. Coordinates are in the image pixel frame. The adapter, not the MUT, is responsible for converting native model output (YOLO, ONNX, TorchScript or a custom package) into this schema, and for mapping the model's class names through its class map.
+
+\subsection*{I-REG --- Model registry entry}
+Used by M2, M3, M9 and M12. One registered MUT is
+{\raggedright\texttt{\{model\_id, format, weights\_path, weights\_digest, class\_map, input\_size, confidence, nms\_iou, device, access\}}.\par}
+\texttt{format} is, for example, \texttt{ultralytics}, \texttt{onnx}, \texttt{torchscript} or \texttt{package}. \texttt{access} is \texttt{white-box} (weights and training configuration available, so fine-tuning is possible) or \texttt{black-box} (inference only). A campaign may reference several registry entries. In Iteration~1 the single entry is the \texttt{paths} and \texttt{detector} sections of \texttt{config.yaml} (weights, class map, image size, confidence, NMS IoU, device); the registry file is added in Iteration~2.
+
+\subsection*{I-MR --- Metamorphic-relation schema}
+Used by M5, M6, M7, M8 and M9. One MR is
+{\raggedright\texttt{\{mr\_id, name, source, description, transform: \{type, params, param\_space, affects\_boxes\}, relation: \{type, box\_mapping, compare, violation\_if\}, applicability: \{image\_conditions, target\_classes\}, visdrone\_rationale, tags, status, generator, validation, signature\}}.\par}
+This is the \texttt{MetamorphicRelation} model in \texttt{core/schemas.py}. \texttt{source} is \texttt{predefined} or \texttt{llm\_generated}; \texttt{status} is \texttt{candidate}, \texttt{validated} or \texttt{rejected}. \texttt{relation.type} is \texttt{invariant}, \texttt{equivariant} or \texttt{subset\_preserving}, and \texttt{box\_mapping} names the box map that plays the role of the ground-truth rule (\texttt{identity}, \texttt{mirror\_x}, \texttt{mirror\_y}, \texttt{affine} or \texttt{scale\_about\_center}). \texttt{compare} holds the IoU threshold, class rule and the \texttt{min\_f1\_agreement} or \texttt{min\_recall\_of\_source} tolerance. The Given--When--Then text of Table~\ref{tab:mr-scenarios} maps onto \texttt{applicability}, \texttt{transform} and \texttt{relation}. Generative MRs (FYP-2) add mask-based box rules for insertion and removal.
+
+\subsection*{I-MEM --- Test-memory record}
+Used by M11 and every writer of campaign state. One executed or discarded step stores
+{\raggedright\texttt{\{campaign\_id, step\_id, source\_id, mr\_id, parameters, followup\_path, derived\_gt, validation, model\_id, verdict, reward, policy, seed, model\_digest\}}.\par}
+\texttt{validation} holds the gate scores and the accept/reject decision. \texttt{model\_digest} is a hash of the MUT weights so that later runs are comparable. In Iteration~1 the selection run store already writes one record per step to \texttt{steps.jsonl} with the image, mode, seed, context, eligible MRs, chosen MR and parameters, bandit score, reward and the full \texttt{ExecutionResult}; the campaign, model and validation fields are added when the shared test memory is built in Iteration~2.
+
+\subsection*{External dependencies}
+Table~\ref{tab:deps} lists third-party components. Iteration~1 versions are pinned by range in \texttt{requirements.txt}; the exact versions used for the results are given in Section~\ref{sec:setup}.
+
+\begin{table}[h]
+\centering
+\caption{External components and the boundary they cross}
+\label{tab:deps}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Component} & \textbf{Used for} & \textbf{Boundary rule} \\
+\midrule
+YOLOv8n (Ultralytics) & Reference MUT & Local weights only; AGPL-3.0 noted \\
+Faster R-CNN, EF-DETR & Cross-model MUTs & Registered in FYP-2; licence recorded per model \\
+ASCEND detectors & Target MUTs & Stay on their offline systems; collaborator terms \\
+VisDrone-DET & Development data and GT & Academic licence \\
+ASCEND datasets & Target data and GT & Not copied off their systems \\
+ONNX Runtime (planned) & Exchange-format MUTs & Local; GPU or CPU provider \\
+Qwen3-4B via Ollama & MR generation, repair and selection & Local server at \texttt{localhost}; Apache-2.0 \\
+Qwen VLM (planned) & Scene description, image checks & Local weights; Iteration~2 \\
+all-MiniLM-L6-v2 (sentence-transformers) & RAG embeddings & Local weights; Apache-2.0 \\
+FAISS & RAG index & Local files \\
+scikit-learn & MR clustering & Local \\
+LinUCB, UCB1, Thompson (own code) & MR and parameter selection & NumPy only; no external service \\
+CLIP (planned) & Gate scores & Local \\
+Diffusion editors, OneFormer (planned) & Generative edits, masks & Local; FYP-2 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Architecture Decisions and Rationale}
+\label{sec:adr}
+The decisions below are the ones that would be expensive to reverse. Each is justified against an alternative that was considered.
+
+\begin{enumerate}[label=\textbf{ADR-\arabic*.}]
+    \item \textbf{Offline, local models only.} Alternative: call GPT-4o or a hosted diffusion API, as AutoMT does. Rejected because ASCEND data must not leave their environment, and their GPU systems are expected to be air-gapped (NFR-S1, NFR-S4, FR-M11-02).
+    \item \textbf{Detection as the evaluated task, adapter for other tasks.} Alternative: implement detection, tracking and segmentation in one FYP. Rejected after the first proposal defence: the panel required a specific domain and a defensible primary scenario.
+    \item \textbf{Model registry instead of a fixed MUT.} Alternative: build the pipeline around YOLOv8n. Rejected because the collaborators' custom detectors must be tested with the same campaign, and a framework tied to one model would be only a YOLO benchmark. YOLOv8n stays as the reference MUT.
+    \item \textbf{Public development domain, then the target domain.} Alternative: wait for ASCEND data before building anything. Rejected because the data and systems may arrive late; VisDrone allows the framework to be built and verified first, and the transition is a configuration change (dataset adapter, ontology, MR parameters).
+    \item \textbf{AutoMT pipeline as backbone, with a learned selector and a layered gate.} Alternative: only predefined MRs (DeepTest-style) or only least-used retrieval (AutoMT). Rejected because the literature review showed generation without selection, and selection without generation.
+    \item \textbf{Object-level oracle, not only an mAP drop.} Alternative: count a violation when mAP falls by more than 0.05~\cite{spieker2020amt}. Rejected for counting and enforcement use cases, which need to name the missed or hallucinated object.
+    \item \textbf{Layered quality gate with cheap checks first.} Alternative: a single VLM judgement, or discard-only as in AutoMT. Rejected because AutoMT validates fewer than half of its follow-ups and because a VLM that both describes and judges can repeat its own error (Section~\ref{sec:validation-research}).
+    \item \textbf{Reward only on validated verdicts.} Alternative: reward any output change. Rejected because it would train the bandit to prefer MRs that break the image editor.
+    \item \textbf{Fine-tuning as a committed later stage, measured separately from fault finding.} Alternative: treat accuracy gain as proof that the tests work. Rejected because a model can improve on leaked follow-ups while the oracle is wrong.
+    \item \textbf{Deterministic MRs first (Iteration 1).} Alternative: start with diffusion edits. Rejected because generative validity is the highest technical risk, and Mid-1 must show a live core that can be demonstrated without a large editor.
+    \item \textbf{Simulated reward behind an interface (Iteration 1).} Alternative: wait for the real reward before building the bandit. Rejected because the bandit, hybrid selector and loop can be built and tested on a reward whose best answer is known, which gives regret and convergence as checks. The reward provider is a separate interface, so the real reward replaces the simulator without changing the loop.
+    \item \textbf{Local LLM through Ollama with a bandit fallback.} Alternative: load Qwen in-process with Transformers. Rejected because a separate local server keeps the 6\,GB GPU free for YOLO, lets the model be swapped in \texttt{config.yaml}, and an LLM failure then only falls back to the bandit's choice instead of stopping the run.
+\end{enumerate}
+
+\section{Design Evolution}
+\label{sec:evolution}
+The design has changed in documented ways since the original proposal. Silent change is not allowed after approval: each change below was presented at the re-defence or is recorded in Chapter~3.
+
+\begin{itemize}
+    \item \textbf{From general CV to UAV detection.} The first proposal described detection, tracking and segmentation without a fixed domain. After the 14 September 2026 rejection, the evaluated domain was fixed to UAV aerial surveillance, developed on VisDrone-DET and moving to the ASCEND datasets.
+    \item \textbf{From a single YOLO MUT to a model registry.} The re-defence prototype was built around one YOLOv8n. The repository puts the detector behind the \texttt{DetectorLike} interface with a configurable class map, and the design adds a registry so that Faster R-CNN, EF-DETR and the custom detectors can be tested.
+    \item \textbf{From ground-truth-based verdicts to an MR oracle.} The executor compares the detector with itself on the source and follow-up images, through the MR's box map and threshold, and needs no ground truth. Ground truth is kept for the conventional baseline (M3).
+    \item \textbf{MR generation and selection brought into Iteration~1.} Qwen generation with validation and repair, MR clustering, RAG and the bandit were built in Iteration~1, ahead of the plan, while the conventional baseline moved to Iteration~2 (Section~\ref{sec:progress}).
+    \item \textbf{From driving-oriented architecture notes to still-image detection.} Early architecture sketches inherited AutoMT's driving inputs, traffic-law rules, VISTA video and speed/steering outputs. Those were replaced by VisDrone still images, a frozen YOLOv8n MUT, and an object-level oracle.
+    \item \textbf{From optional fine-tuning to a committed Phase~4 objective (O9).} The re-defence slides include fine-tuning in the closed loop. Failure discovery and model improvement remain separately evaluated.
+    \item \textbf{From a single VLM check to a layered gate.} The re-defence asked for more research on validation. The gate is now schema and region checks, then CLIP, then VLM plus an independent detector (Section~\ref{sec:validation-research}).
+    \item \textbf{From four loosely named iterations to five phases mapped onto four handbook iterations.} See Table~\ref{tab:phase-map}.
+\end{itemize}
+
+Iteration~1 uses Qwen3-4B and MiniLM only. FLUX.1-Fill, OneFormer, InstructPix2Pix and VISTA remain design options for FYP-2; they are not claimed as executed Mid-1 components.
+
+\section{Domain Model}
+\label{sec:domain}
+The main concepts are listed in Table~\ref{tab:domain} and drawn as a class diagram in Figure~\ref{fig:classes}.
+
+\begin{table}[h]
+\centering
+\caption{Domain concepts}
+\label{tab:domain}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.8cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Concept} & \textbf{Meaning} \\
+\midrule
+Campaign & One configured run: MUTs, dataset split, policy, budget, seed \\
+RegisteredModel & A MUT entry: format, digest, class map, access type \\
+ClassOntology & Campaign class list and the mapping from each model and dataset \\
+SourceImage & An original UAV still with VisDrone or ASCEND ground truth \\
+SceneRecord & Structured description and optional editable-region mask \\
+MetamorphicRelation & A Given--When--Then contract plus executable rules \\
+FollowUpCase & A generated image, its parameters and its derived ground truth \\
+ValidationResult & Gate scores and an accept / reject / repair decision \\
+PredictionSet & Adapter output for one image \\
+Verdict & Pass, Violation or Inconclusive for one accepted pair \\
+Reward & Numeric feedback to the selector; undefined if the case was rejected \\
+FailureProfile & Aggregated violations by MR, class, parameter and scene \\
+FineTuneRun & Training job on exported failing cases, with no leakage \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Relationships: a Campaign uses one ClassOntology and one or more RegisteredModels, and has many SourceImages and many FollowUpCases. A PredictionSet belongs to one RegisteredModel and one image, so the same FollowUpCase can carry a Verdict for each model. A FollowUpCase has one MetamorphicRelation, one ValidationResult, and at most one Verdict per RegisteredModel. A Verdict contributes to the FailureProfile and, if it is a validated Violation, may be exported to a FineTuneRun. SceneRecord belongs to SourceImage and is an input to selection.
+
+\begin{figure}[!htbp]
+\centering
+\input{chapters/diagrams/d05_classes}
+\caption{Domain model (class diagram) with multiplicities}
+\label{fig:classes}
+\end{figure}
+
+\section{Data Design}
+\label{sec:data}
+Mid-1 persists campaign data as versioned JSON documents and image files on disk. A relational schema will be added if query load requires it; the entities are already relational in meaning, as shown in Figure~\ref{fig:er}. VERDICT has a composite key (step, model), which is what allows one follow-up case to be judged for several MUTs.
+
+\begin{figure}[!htbp]
+\centering
+\input{chapters/diagrams/d06_er}
+\caption{Entity--relationship view of the test memory}
+\label{fig:er}
+\end{figure}
+
+\subsection*{Source image}
+\texttt{source\_id}, \texttt{split}, \texttt{path}, \texttt{width}, \texttt{height}, \texttt{gt[] = \{class\_id, class\_name, box\}}.
+
+\subsection*{MR document}
+Fields of I-MR. Predefined MRs live in the repository. Generated MRs are appended with \texttt{origin = llm} and the generating model name.
+
+\subsection*{Follow-up and memory}
+Fields of I-MEM. Images are stored under
+\texttt{campaigns/<id>/followups/} plus the step identifier.
+Rejected cases are kept, not deleted, so that gate false-reject rates can be measured.
+
+\subsection*{Human review}
+\texttt{review\_id}, \texttt{step\_id}, \texttt{reviewer}, \texttt{mr\_valid}, \texttt{image\_label}, \texttt{notes}, \texttt{timestamp}.
+
+\subsection*{Fine-tune export}
+An image/label folder in the training format of the target MUT (YOLO format for the reference model), plus a manifest listing \texttt{source\_id} values used, so that held-out evaluation can exclude those sources (AC-7).
+
+No personal identifiers are stored. UAV frames may still contain faces or plates; they stay on the local machine (NFR-S1). On ASCEND systems, the whole campaign folder stays on their storage (NFR-S4).
+
+\section{Process / Behavior Design}
+\label{sec:process}
+Three behaviour views are given: a sequence diagram of one campaign step (Figure~\ref{fig:sequence}), an activity diagram of the quality gate (Figure~\ref{fig:gate}) and a state machine of a follow-up case (Figure~\ref{fig:state}).
+
+\subsection*{Primary process: one campaign step}
+This is the ten-step loop of Section~\ref{sec:proposed}, restated as a process with failure handling. Steps 9 and 10 are repeated for every registered MUT on the same accepted follow-up, so that models are compared on identical inputs.
+
+\begin{figure}[!htbp]
+\centering
+\input{chapters/diagrams/d07_sequence}
+\caption{Sequence diagram of one campaign step, with repair and a loop over the registered models}
+\label{fig:sequence}
+\end{figure}
+\begin{enumerate}
+    \item Load campaign configuration and remaining budget.
+    \item Select the next source image (round-robin or uncovered-first).
+    \item Build or reuse its SceneRecord.
+    \item Retrieve eligible MRs whose preconditions match the scene.
+    \item Select an MR and parameters according to the configured policy.
+    \item Generate the follow-up and the derived ground truth.
+    \item Persist the modification record before validation, so a crash does not lose the attempt.
+    \item Run the quality gate. On reject, request a repair (new prompt or mask) up to \(k\) times; then mark discarded and return a zero or undefined reward.
+    \item Execute each registered MUT on both images; compute one Verdict per MUT.
+    \item Write the memory record, update the bandit if the policy is learned, decrement the budget, and stop when the budget is zero or the user cancels.
+\end{enumerate}
+
+\subsection*{Quality-gate process}
+Order of checks, cheapest first:
+\begin{enumerate}
+    \item Schema and precondition check (deterministic).
+    \item Region-preservation check when a mask exists (SSIM/LPIPS outside the mask).
+    \item CLIP scenario-alignment score between source and follow-up.
+    \item Manipulation check: CLIP text--image score and, for inserts, an open-vocabulary detector that is not the MUT.
+    \item Logical alignment of the Given--When--Then record.
+    \item Optional VLM judge. Reviewers inspect a subset of cases.
+\end{enumerate}
+A failed cheap check skips the expensive ones. Conflicting automatic checks produce Inconclusive, not Violation. The gate does not depend on the MUT, so a case accepted once is reused for every registered model.
+
+\begin{figure}[!htbp]
+\centering
+\input{chapters/diagrams/d08_gate_activity}
+\caption{Activity diagram of the layered quality gate}
+\label{fig:gate}
+\end{figure}
+
+\subsection*{Follow-up life cycle}
+A follow-up moves through the states
+\textit{Planned \(\rightarrow\) Generated \(\rightarrow\) Validating \(\rightarrow\) \{Accepted, Rejected, Repairing\} \(\rightarrow\) Executed \(\rightarrow\) \{Pass, Violation, Inconclusive\}}.
+Rejected cases may enter Repairing and return to Generated. Only Accepted cases may enter Executed. Discarded and Inconclusive cases remain visible in memory.
+
+\begin{figure}[!htbp]
+\centering
+\input{chapters/diagrams/d09_state}
+\caption{State machine of a follow-up test case}
+\label{fig:state}
+\end{figure}
+
+\subsection*{Baseline evaluation process}
+Independent of the loop: decode each source image, run the adapter, match predictions to ground truth, write the metric table. This process is also the first half of a fine-tune comparison.
+
+\subsection*{Deployment view}
+The deployment of the framework on the ASCEND offline GPU systems is shown in Figure~\ref{fig:deployment} in Chapter~\ref{ch:fyp2}.
+
+\section{Implemented workflow and persistence}
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[node distance=7mm and 7mm]
+\node[mmbox] (src) {VisDrone image\\and annotations};
+\node[mmbox,right=of src] (pool) {Scene analysis\\and MR candidates};
+\node[mmbox,right=of pool] (select) {Judge selects\\or declines};
+\node[mmbox,below=of select] (edit) {Deterministic or\\generative edit};
+\node[mmbox,left=of edit] (gate) {Validation and\\annotation review};
+\node[mmbox,left=of gate] (detector) {YOLO pair testing\\for approved pairs};
+\node[mmbox,below=of gate] (saved) {SQLite, JSONL and\\HTML trace};
+\draw[mmarr] (src)--(pool);
+\draw[mmarr] (pool)--(select);
+\draw[mmarr] (select)--(edit);
+\draw[mmarr] (edit)--(gate);
+\draw[mmarr] (gate)--(detector);
+\draw[mmarr] (gate)--(saved);
+\draw[mmarr] (detector)|-(saved);
+\end{tikzpicture}
+\caption{Implemented FYP-1 testing workflow.}
+\label{fig:current-flow}
+\end{figure}
+
+Stage records join on source image, selected relation and iteration. Digests bind candidate pools, edits and validation to the inputs used to produce them. Rejected and unresolved pairs retain validation evidence. Approved pairs proceed to inference and store both prediction sets and the outcome. SQLite preserves previous attempts. JSONL and HTML records expose stage decisions and model calls.

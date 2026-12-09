@@ -1,0 +1,14 @@
+# Experiments pending
+
+> Version 2.0 audit record. For the updated report and result replacement instructions, see the [version 2.1 handover](REPORT_UPDATE_GUIDE.md).
+
+Common inputs are an agreed public VisDrone split, versioned detector checkpoints and class maps, a frozen configuration and seed manifest, and the evaluator's device/runtime. Group derivatives with their source and keep calibration separate from the held-out comparison. No controlled detector campaign outputs were found. Planned filenames below describe evidence to generate and do not imply existing exporters.
+
+| ID and research question | Design, baseline and prerequisites | Command and expected evidence |
+| --- | --- | --- |
+| TODO-EXP-002 — How accurate is the reference MUT on untransformed VisDrone? | Registered VisDrone-compatible reference detector, original annotation set, explicit ignored classes and mapping, fixed IoU/confidence protocol | No current conventional runner. Save split/checkpoint manifest, per-class metric table, PR curve and prediction examples. Report precision, recall, mAP@0.5 and mAP@0.5:0.95 in Chapter 9 |
+| TODO-EXP-001 — Does adaptive selection discover failures more efficiently? | Reference MUT; random and fixed-order baselines vs contextual bandit; hybrid only after integrated. Identical pools, seeds, thresholds and attempted-test budgets. Record eligible, attempted, scored, rejected, violated and unique failure counts | No current policy comparison runner. Save attempt ledger, reward trace and elapsed time; plot cumulative unique validated violations vs attempts; table validity, violation rate, reward and wall time |
+| TODO-EXP-003 — Does the gate agree with people? | Sample held-out code, FLUX and Instruct edits including failures. Blind reviewers to model decision and label scenario, intended change and annotation usability independently. Calibrate only on separate sample | Existing comparator: `python main.py --validate-scenario --iteration 1 --limit 5 --output PATH_TO_CANDIDATE_JSONL`. Human annotation collection and scoring scripts pending. Save labels, disagreements, confusion counts, kappa, false accept/reject and sensitivity plots |
+| TODO-EXP-004 — Where do failures and runtime concentrate? | Compare MR, magnitude, class, scene and model at matched settings. Separate cold starts and warm repeats; include rejected attempts, actual edit size and device | Reuse integrated campaign once available. Existing preparation command: `python main.py --select --execute-code --iteration 1 --limit 1`. Save stage timing/device logs, peak memory, stratified counts and rates, representative sanitized cases and latency distributions |
+
+Recorded observations are discussed in Chapter 9. The fresh-run artifact contains three invalid-candidate errors; the cached run contains one executed rotation and a scenario pass. Neither artifact supplies a scored MUT outcome.

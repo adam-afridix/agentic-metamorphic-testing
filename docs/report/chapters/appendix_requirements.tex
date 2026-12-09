@@ -1,0 +1,23 @@
+\chapter{Detailed Requirements}
+\label{app:requirements}
+
+\section{Remaining use cases (summary)}
+\begin{itemize}
+    \item \textbf{UC-01 Register models and dataset.} Actor: ML engineer. Input: one or more detectors (Ultralytics weights, an ONNX or TorchScript export, or a local inference-only package), a class-map file per model, and a dataset folder with a supported annotation adapter. Output: a campaign stub with a registry entry and weights digest per MUT, and source IDs. Exception: reject a model whose classes cannot be mapped onto the campaign ontology.
+    \item \textbf{UC-02 Configure campaign.} Actor: ML engineer. Input: enabled MRs, budget \(B\), policy, IoU tolerance, device, and the MUTs to test. Output: a versioned config stored with the campaign.
+    \item \textbf{UC-06 View failure profile.} Actor: ML engineer or researcher. Output: tables of violations by MR, class and scene attribute for each MUT, each row linked to the image pair.
+    \item \textbf{UC-07 Export report.} Actor: any human user. Output: a folder that can rebuild the tables without rerunning any MUT. On ASCEND systems, export requires the collaborators' approval.
+    \item \textbf{UC-08 Compare selection strategies.} Actor: researcher. Extends UC-04 with three policies and the same \(B\). Output: unique validated violations per policy.
+    \item \textbf{UC-09 Fine-tune and re-test.} Actor: ML engineer. Precondition: the MUT's weights and training configuration are available. Input: export of violating cases grouped by \texttt{source\_id}. Output: new weights plus a before/after mAP pair. Exception: refuse the export if any source appears in the held-out set; inference-only models skip this use case.
+    \item \textbf{UC-10 Run offline on ASCEND systems.} Actor: ASCEND operator. Same as UC-03 and UC-04 with their dataset adapter, class ontology and custom models, installed from an offline bundle with the network disabled.
+    \item \textbf{UC-11 Compare models.} Actor: ML engineer or researcher. Runs UC-03 and UC-04 on every selected MUT with the same follow-up cases and reports the failure profiles side by side.
+\end{itemize}
+
+\section{Full requirement identifier list}
+The functional and non-functional identifiers defined in Chapter~4 are repeated here for traceability updates. New identifiers, if any are added after Mid-1, must be appended, never reused.
+
+\textbf{Functional:} FR-M1-01--04, FR-M2-01--07, FR-M3-01--03, FR-M4-01--02, FR-M5-01--04, FR-M6-01--03, FR-M7-01--03, FR-M8-01--05, FR-M9-01--04, FR-M10-01--02, FR-M11-01--02, FR-M12-01--02.
+
+\textbf{Non-functional:} NFR-R1--R3, NFR-U1--U3, NFR-P1--P3, NFR-S1--S4, NFR-O1--O4.
+
+\textbf{Acceptance:} AC-1--AC-9.

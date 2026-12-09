@@ -1,0 +1,21 @@
+\chapter{Iteration 2: Design and Implementation}
+\label{ch:iteration2}
+\section{Implementation boundary}
+The current public workflow is documented at \texttt{4270f95} on \texttt{main2}. Its entry point is \texttt{main.py}. The historical mid-report prototype at \texttt{39923ad} preserves the earlier detector and selection-policy implementation. The current CLI selects with a local judge. Chapter~\ref{ch:experiments} defines the controlled comparison of random and fixed-order selection separately from the default CLI.
+
+\section{Dataset, scene and candidate generation}
+The VisDrone loader reads source images and annotation records. The generator combines a structured scene description, source annotations, predefined relations and relevant previous attempts. It can query a single local model or a configured ensemble. Schemas validate relation types, supported operations, target references and operation-specific parameters before execution. Retry outcomes and malformed responses appear in the run trace. The judge sees reproducibly shuffled candidate labels and can use crop evidence. It records a selected relation and rationale, or declines the pool.
+
+\section{Follow-up generation}
+Deterministic edits implement geometric and appearance changes. Geometry changes apply the same transform to the image and boxes, then clip boxes and apply the configured partial-box policy. Appearance edits preserve box geometry. Input and output limits guard invalid geometry and oversized rasters. OneFormer supplies target masks for FLUX Fill, which edits bounded crops and composites the result back into the scene. InstructPix2Pix handles whole-image instructions. Both routes check local checkpoint structure before loading.
+
+\section{Validation and annotation review}
+Scenario alignment evaluates whether the underlying scene remains consistent. Manipulation verification checks whether a requested diffusion change occurred. Logical alignment checks whether independently generated consequences support the relation's expected result. CLIP supplies supplementary semantic evidence. Deterministic edits use scenario and logical checks and can require human review of flagged bounding boxes. A failed required check rejects the test. Missing or uncertain evidence keeps it in review. Grounding DINO proposes boxes for FLUX follow-ups. Independent review supplies the annotations used to score a generative pair.
+
+\section{Detector testing and evidence}
+The detector runner requires a current passing validation record tied to the specific source, follow-up and relation. It runs the same local YOLO checkpoint and inference settings for both images. The comparator matches detections to annotations by mapped class and one-to-one intersection over union. For deterministic transforms, an eligible object detected in the source should be retained at the transformed location. Cropped or clipped objects are excluded from this retention check. Generative pairs without independently reviewed follow-up annotations can remain inconclusive after inference.
+
+SQLite links the relation, edit attempt, scene features, validation decisions and detector verdict. It prioritizes the same source and the most relevant prior attempts for prompt history. JSONL and image artifacts allow inspection and stage replay. The local workspace presents saved runs. The optional HTML trace records actual model inputs, responses, errors, retries and stage decisions, including cache reuse.
+\section{University workstation implementation}
+\label{sec:university-workstation}
+The team completed additional framework integration and testing workspace UI updates on the university workstation during Iteration~2. These updates form part of the FYP-1 implementation on public VisDrone imagery. The workspace presents saved runs and their artifacts, including source and follow-up images, validation outcomes and detector evidence.

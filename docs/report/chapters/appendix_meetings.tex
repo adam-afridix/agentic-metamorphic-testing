@@ -1,0 +1,94 @@
+\chapter{Meeting and Progress Evidence}
+\label{app:meetings}
+
+Table~\ref{tab:meetings} records the meetings with the supervisor, Dr.\ Atif Aftab Ahmed Jilani, and with the ASCEND supervisor, Dr.\ Rabnawaz, that shaped the idea, scope, use cases and design, together with the two panel evaluations.
+
+{\small\setlength{\tabcolsep}{3pt}
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.11\textwidth} >{\raggedright\arraybackslash}p{0.18\textwidth} >{\raggedright\arraybackslash}p{0.24\textwidth} >{\raggedright\arraybackslash}p{0.35\textwidth}}
+\caption{Meeting log}
+\label{tab:meetings}\\
+\toprule
+\textbf{Date} & \textbf{With} & \textbf{Topic} & \textbf{Outcome} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Date} & \textbf{With} & \textbf{Topic} & \textbf{Outcome} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+6 Aug 2026 & Supervisor & Idea clarification & Agreed to build an agentic framework that tests trained vision models with metamorphic relations instead of training a new model; AutoMT chosen as the main base paper \\
+\addlinespace
+13 Aug 2026 & Dr.\ Rabnawaz (ASCEND) & Their problem & Their detection models must be checked for robustness before use, without labelling every new image, on offline GPU systems where the data cannot leave their premises \\
+\addlinespace
+20 Aug 2026 & Supervisor & Literature and research questions & Four base papers fixed (AutoMT, contextual-bandit selection, SAME, LLM validate-and-fix); research questions Q1--Q4 formulated \\
+\addlinespace
+27 Aug 2026 & Dr.\ Rabnawaz (ASCEND) & Further idea clarification and scope & Testing of several detectors, including their custom models, required rather than one fixed model; fine-tuning only where weights are supplied; their dataset to be provided later \\
+\addlinespace
+3 Sep 2026 & Supervisor & Architectural design & Ten-step agentic loop and modules M1--M12 agreed; local Qwen models and no cloud APIs; generative edits behind a validation gate \\
+\addlinespace
+9 Sep 2026 & Dr.\ Rabnawaz (ASCEND) & Use cases & UAV traffic monitoring, enforcement, vulnerable road users and crowd monitoring confirmed as the use cases; offline operation on their GPU systems added as a use case (UC-10) \\
+\addlinespace
+14 Sep 2026 & Proposal panel & Proposal defence & Rejected; actions A1--A9 raised \\
+\addlinespace
+19 Sep 2026 & Supervisor & Framing after the rejection (A6) & UAV aerial surveillance fixed as the domain, with VisDrone-DET for development and YOLOv8n as the first reference model; segmentation, classification and tracking limited to the adapter interface \\
+\addlinespace
+24 Sep 2026 & Supervisor and Dr.\ Rabnawaz & Scope finalisation and re-defence plan & Scope table, metamorphic scenarios and success criteria finalised; ASCEND data as the FYP-2 target domain; data-access conditions agreed (Section~\ref{sec:risks}) \\
+\addlinespace
+5 Oct 2026 & Proposal panel & Proposal re-defence & Approved; actions A10--A12 raised \\
+\addlinespace
+13 Oct 2026 & Supervisor & Iteration~1 plan and Mid-1 rehearsal (A12) & Module ownership re-cut along the pipeline (Section~\ref{sec:work-breakdown}); conventional baseline moved to Iteration~2; presentation rehearsed \\
+\end{longtable}
+}
+
+The emails of the two panel decisions are kept with this appendix in the submission pack. Panel remarks are not quoted beyond what Chapter~3 already gives.
+
+\clearpage
+\section{FYP Tracking Form}
+\label{app:tracking-form}
+The completed FYP tracking form is reproduced below as progress documentation. The sponsor name is standardized in the reproduction.
+% Sponsor-name overlay on the first page of the original scan, in PDF points.
+\includepdf[pages=1,pagecommand={},fitpaper=true,picturecommand={%
+    \setlength{\unitlength}{1bp}%
+    \put(195.5,577.45){\color{white}\rule{36bp}{8.4bp}}%
+    \put(196.1,578.6){\color{black}\sffamily\bfseries\fontsize{8bp}{8bp}\selectfont ASCEND}%
+}]{FYP tracking form.pdf}
+
+\clearpage
+\section{FYP Tracking Form Continuation}
+\label{sec:tracking-continuation}
+This continuation covers follow-up meetings and university GPU lab work after the period shown on the signed form. The assigned work and target dates summarize the next planned milestones.
+
+{\small
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{|>{\raggedright\arraybackslash}p{.13\textwidth}
+  |>{\raggedright\arraybackslash}p{.42\textwidth}
+  |>{\raggedright\arraybackslash}p{.26\textwidth}
+  |>{\raggedright\arraybackslash}p{.12\textwidth}|}
+\caption{FYP tracking and monitoring continuation}
+\label{tab:tracking-continuation}\\
+\hline
+\textbf{Date} & \textbf{Work Completed} & \textbf{Work Assigned} & \textbf{Target Date} \\ \hline
+\endfirsthead
+\hline
+\textbf{Date} & \textbf{Work Completed} & \textbf{Work Assigned} & \textbf{Target Date} \\ \hline
+\endhead
+\multicolumn{4}{|l|}{\textbf{Follow-up meetings}} \\ \hline
+5 Nov 2026 & Follow-up meeting with Dr.~Atif Aftab Ahmed Jilani. & Prepare the collaboration letter and confirm the scope with ASCEND. & 12 Nov 2026 \\ \hline
+12 Nov 2026 & Met Dr.~Rab Nawaz at FAST-NUCES Islamabad. The collaboration with ASCEND formally began with the signing of the collaboration letter. & Visit ASCEND to discuss lab arrangements for FYP-2. & 13 Nov 2026 \\ \hline
+13 Nov 2026 & Met Dr.~Rab Nawaz at ASCEND. ASCEND assigned the team a lab for FYP-2 work. & Summarize the lab arrangements for the next supervisor meeting. & 19 Nov 2026 \\ \hline
+19 Nov 2026 & Follow-up meeting with Dr.~Atif Aftab Ahmed Jilani. & Prepare a progress update on the per-image MR workflow and the validation plan. & 26 Nov 2026 \\ \hline
+26 Nov 2026 & Further follow-up with Dr.~Atif Aftab Ahmed Jilani. & Integrate ensemble MR generation and local judge selection. & 29 Nov 2026 \\ \hline
+\multicolumn{4}{|l|}{\textbf{University GPU lab and related implementation records}} \\ \hline
+11 Nov 2026 & Added model setup scripts and configuration and documented the testing workspace UI design. & Implement per-image VisDrone MR generation and simplify the candidate structure. & 18 Nov 2026 \\ \hline
+18 Nov 2026 & Implemented per-image VisDrone MR generation and simplified the type-specific candidate structure. & Document MR definitions, deterministic edits and the FLUX annotation review workflow. & 25 Nov 2026 \\ \hline
+25 Nov 2026 & Documented the MR definitions, code transformations and proposed FLUX annotation review workflow. & Add local ensemble generation and select one relation per image with a Qwen judge. & 29 Nov 2026 \\ \hline
+29 Nov 2026 & Added local ensemble generation and selected one MR per image with a Qwen judge. & Add OneFormer masks, FLUX Fill and deterministic image transformations. & 30 Nov 2026 \\ \hline
+30 Nov 2026 & Added OneFormer mask preparation, FLUX Fill and deterministic image transformations. & Add InstructPix2Pix, checkpoint validation and Qwen3-VL scene alignment. & 2 Dec 2026 \\ \hline
+2 Dec 2026 & Added InstructPix2Pix, local checkpoint validation and Qwen3-VL scene alignment. & Integrate the workspace, layered validation, annotation review, YOLO pair testing and SQLite history. & 3 Dec 2026 \\ \hline
+3 Dec 2026 & Integrated the local testing workspace, added layered validation and annotation review, added YOLO testing for approved pairs, and stored attempt history in SQLite. & Tighten generated MR checks and record model calls and decisions in HTML traces. & 4 Dec 2026 \\ \hline
+4 Dec 2026 & Strengthened checks on generated relations and extended HTML traces with model calls and pipeline decisions. & Complete framework integration and testing workspace UI updates in the university lab. & 7 Dec 2026 \\ \hline
+7 Dec 2026 & Completed further framework integration and testing workspace UI updates on the university workstation (Section~\ref{sec:university-workstation}). & Plan the first FYP-2 lab run and confirm model, dataset and access requirements. & FYP-2 Week 1 \\ \hline
+\end{longtable}
+}
